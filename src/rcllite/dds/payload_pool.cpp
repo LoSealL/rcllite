@@ -7,26 +7,30 @@
 namespace rcl {
 namespace dds {
 
-PayloadPool::PayloadPool(size_t budget_bytes) : budget_bytes_(budget_bytes) {}
+PayloadPool::PayloadPool(size_t budget_bytes) : budget_bytes_(budget_bytes) {
+  // release() must not throw, so the idle list never grows past its bound.
+  idle_.reserve(kMaxIdleBuffers);
+}
 
 std::vector<uint8_t> PayloadPool::acquire(size_t size) {
   std::vector<uint8_t> buffer;
   {
     std::lock_guard<std::mutex> lock(mtx_);
     const size_t none = idle_.size();
-    size_t best = none;   // smallest buffer already holding `size` bytes
-    size_t spare = none;  // smallest one that can grow to `size` in place
+    size_t pick = none;
     for (size_t i = 0; i < idle_.size(); ++i) {
-      if (idle_[i].size() >= size) {
-        if (best == none || idle_[i].size() < idle_[best].size()) {
-          best = i;
-        }
-      } else if (idle_[i].capacity() >= size &&
-                 (spare == none || idle_[i].capacity() < idle_[spare].capacity())) {
-        spare = i;
+      if (idle_[i].capacity() < size) {
+        continue;
+      }
+      // Smallest capacity that holds `size`, so small samples do not pin
+      // the buffers large ones need; among equals the one that already
+      // holds the most, which saves zero-filling the grown tail.
+      if (pick == none || idle_[i].capacity() < idle_[pick].capacity() ||
+          (idle_[i].capacity() == idle_[pick].capacity() &&
+           idle_[i].size() > idle_[pick].size())) {
+        pick = i;
       }
     }
-    const size_t pick = best != none ? best : spare;
     if (pick != none) {
       const size_t last = idle_.size() - 1;
       buffer = std::move(idle_[pick]);
@@ -44,17 +48,22 @@ std::vector<uint8_t> PayloadPool::acquire(size_t size) {
   return buffer;
 }
 
-void PayloadPool::release(std::vector<uint8_t>&& buffer) {
+void PayloadPool::release(std::vector<uint8_t>&& buffer) noexcept {
   const size_t bytes = buffer.capacity();
   if (bytes == 0) {
     return;
   }
   std::lock_guard<std::mutex> lock(mtx_);
-  if (bytes > budget_bytes_ - idle_bytes_) {
+  if (idle_.size() >= kMaxIdleBuffers || bytes > budget_bytes_ - idle_bytes_) {
     return;
   }
+  idle_.push_back(std::move(buffer));  // within the reserved capacity
   idle_bytes_ += bytes;
-  idle_.push_back(std::move(buffer));
+}
+
+size_t PayloadPool::idle_count() const {
+  std::lock_guard<std::mutex> lock(mtx_);
+  return idle_.size();
 }
 
 size_t PayloadPool::idle_bytes() const {

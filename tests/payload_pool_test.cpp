@@ -59,6 +59,44 @@ TEST_F(PayloadPoolTest, SmallestSufficientBufferWins) {
   EXPECT_EQ(pool.idle_bytes(), large_capacity);
 }
 
+TEST_F(PayloadPoolTest, TruncatedLargeBufferIsNotPinnedBySmallSamples) {
+  PayloadPool pool(1u << 20);
+  auto large = pool.acquire(4096);
+  const uint8_t* large_storage = large.data();
+  pool.release(std::move(large));
+
+  // A small sample borrows the large buffer and leaves it idle truncated.
+  auto truncated = pool.acquire(32);
+  ASSERT_EQ(truncated.data(), large_storage);
+  auto small = pool.acquire(64);
+  const size_t small_capacity = small.capacity();
+  pool.release(std::move(truncated));
+  pool.release(std::move(small));
+
+  // The next small sample takes the small buffer (capacity decides, not the
+  // truncated size)...
+  auto got = pool.acquire(16);
+  EXPECT_EQ(got.capacity(), small_capacity);
+  // ... and the large one is still there for the next large sample.
+  auto big = pool.acquire(4096);
+  EXPECT_EQ(big.data(), large_storage);
+  EXPECT_EQ(big.size(), 4096u);
+  EXPECT_EQ(pool.idle_count(), 0u);
+}
+
+TEST_F(PayloadPoolTest, IdleBufferCountIsBounded) {
+  PayloadPool pool(1u << 30);
+  std::vector<std::vector<uint8_t>> held;
+  for (size_t i = 0; i < PayloadPool::kMaxIdleBuffers * 4; ++i) {
+    held.push_back(pool.acquire(16));
+  }
+  for (auto& buffer : held) {
+    pool.release(std::move(buffer));
+  }
+  EXPECT_EQ(pool.idle_count(), PayloadPool::kMaxIdleBuffers);
+  EXPECT_LE(pool.idle_bytes(), pool.budget_bytes());
+}
+
 TEST_F(PayloadPoolTest, BufferGrowsInPlaceWhenItsCapacityAllows) {
   PayloadPool pool(1u << 20);
   auto buffer = pool.acquire(4096);
@@ -117,6 +155,7 @@ TEST_F(PayloadPoolTest, ConcurrentAcquireAndReleaseStaysWithinBudget) {
   }
   EXPECT_FALSE(failed.load());
   EXPECT_LE(pool.idle_bytes(), pool.budget_bytes());
+  EXPECT_LE(pool.idle_count(), PayloadPool::kMaxIdleBuffers);
 }
 
 TEST_F(PayloadPoolTest, SerdataPayloadIsCopiedAndPadded) {

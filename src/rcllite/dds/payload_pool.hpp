@@ -21,8 +21,10 @@ namespace dds {
 class PayloadPool {
  public:
   /// Idle buffers are kept while their total capacity stays within this
-  /// budget; anything else goes back to the allocator.
+  /// budget and their number within kMaxIdleBuffers; anything else goes
+  /// back to the allocator.
   static constexpr size_t kDefaultBudgetBytes = 256u << 20;
+  static constexpr size_t kMaxIdleBuffers = 64;
 
   explicit PayloadPool(size_t budget_bytes = kDefaultBudgetBytes);
 
@@ -31,16 +33,19 @@ class PayloadPool {
 
   /// A buffer of exactly `size` bytes.  A recycled buffer keeps its old
   /// contents (only a grown tail is zero-filled); the caller overwrites it.
-  /// The smallest idle buffer that is large enough wins, so a stream of
+  /// The smallest idle buffer that can hold `size` wins, so a stream of
   /// small samples does not pin the buffers a large one needs.
   std::vector<uint8_t> acquire(size_t size);
 
-  /// Offer a buffer for reuse.  Dropped when it would exceed the budget.
-  void release(std::vector<uint8_t>&& buffer);
+  /// Offer a buffer for reuse.  Dropped when the pool is full.  Never
+  /// throws: it runs inside CycloneDDS' C serdata free callback.
+  void release(std::vector<uint8_t>&& buffer) noexcept;
 
   size_t budget_bytes() const { return budget_bytes_; }
 
-  /// Total capacity currently held idle (diagnostics and tests).
+  /// Number and total capacity of the buffers currently held idle
+  /// (diagnostics and tests).
+  size_t idle_count() const;
   size_t idle_bytes() const;
 
  private:

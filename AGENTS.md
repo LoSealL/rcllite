@@ -134,4 +134,4 @@ bazelisk test //tests/...      # 单元测试必须通过（mock ddsc，无网�
   引用计数、不再拷贝，最后一个持有者放手后消息回到订阅的空闲表。
 - 缓冲区复用只省「新分配 + 首次缺页」，线协议不变：`publish` 用每线程一份的
   序列化缓冲（超过 128 MiB 写完即还）；serdata 载荷走
-  `dds/payload_pool.hpp` 的进程级空闲表（预算 256 MiB，超出还给分配器）。
+  `dds/payload_pool.hpp` 的进程级空闲表（预算 256 MiB、最多 64 个，超出还给分配器）。
