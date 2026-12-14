@@ -84,15 +84,14 @@ class Subscription : public EntityBase {
   /// last reference hands it back here.  Only a bounded number stays idle.
   class MessagePool : public std::enable_shared_from_this<MessagePool> {
    public:
-    MessagePool() { idle_.reserve(kMaxIdleMessages); }
+    MessagePool() { idle_.resize(kMaxIdleMessages); }
 
     std::shared_ptr<MessageT> acquire() {
       std::unique_ptr<MessageT> msg;
       {
         std::lock_guard<std::mutex> lock(mtx_);
-        if (!idle_.empty()) {
-          msg = std::move(idle_.back());
-          idle_.pop_back();
+        if (idle_count_ > 0) {
+          msg = std::move(idle_[--idle_count_]);
         }
       }
       if (!msg) {
@@ -111,20 +110,22 @@ class Subscription : public EntityBase {
     }
 
    private:
-    /// Runs inside a shared_ptr deleter, so it must not throw: the idle
-    /// list is reserved up front and never grows past its bound.
+    /// Runs inside a shared_ptr deleter, so it must not throw: it only
+    /// move-assigns into a slot of the fixed-size idle list.
     void recycle(MessageT* msg) noexcept {
       std::unique_ptr<MessageT> owned(msg);
       std::lock_guard<std::mutex> lock(mtx_);
-      if (idle_.size() < kMaxIdleMessages) {
-        idle_.push_back(std::move(owned));
+      if (idle_count_ < kMaxIdleMessages) {
+        idle_[idle_count_++] = std::move(owned);
       }
     }
 
     static constexpr size_t kMaxIdleMessages = 8;
 
     std::mutex mtx_;
+    // Sized once; the first idle_count_ slots are in use.
     std::vector<std::unique_ptr<MessageT>> idle_;
+    size_t idle_count_ = 0;
   };
 
   /// Deserialize into the reusable scratch and run the callback on it.  The

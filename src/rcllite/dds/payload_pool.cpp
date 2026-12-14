@@ -8,17 +8,18 @@ namespace rcl {
 namespace dds {
 
 PayloadPool::PayloadPool(size_t budget_bytes) : budget_bytes_(budget_bytes) {
-  // release() must not throw, so the idle list never grows past its bound.
-  idle_.reserve(kMaxIdleBuffers);
+  // release() must not throw, so the idle list never grows: it is sized
+  // once here and release() assigns into a free slot.
+  idle_.resize(kMaxIdleBuffers);
 }
 
 std::vector<uint8_t> PayloadPool::acquire(size_t size) {
   std::vector<uint8_t> buffer;
   {
     std::lock_guard<std::mutex> lock(mtx_);
-    const size_t none = idle_.size();
+    const size_t none = idle_count_;
     size_t pick = none;
-    for (size_t i = 0; i < idle_.size(); ++i) {
+    for (size_t i = 0; i < idle_count_; ++i) {
       if (idle_[i].capacity() < size) {
         continue;
       }
@@ -32,13 +33,13 @@ std::vector<uint8_t> PayloadPool::acquire(size_t size) {
       }
     }
     if (pick != none) {
-      const size_t last = idle_.size() - 1;
+      const size_t last = idle_count_ - 1;
       buffer = std::move(idle_[pick]);
       idle_bytes_ -= buffer.capacity();
       if (pick != last) {
         idle_[pick] = std::move(idle_[last]);
       }
-      idle_.pop_back();
+      --idle_count_;
     }
   }
   // A recycled buffer that already holds enough only truncates; one that
@@ -54,16 +55,16 @@ void PayloadPool::release(std::vector<uint8_t>&& buffer) noexcept {
     return;
   }
   std::lock_guard<std::mutex> lock(mtx_);
-  if (idle_.size() >= kMaxIdleBuffers || bytes > budget_bytes_ - idle_bytes_) {
+  if (idle_count_ >= kMaxIdleBuffers || bytes > budget_bytes_ - idle_bytes_) {
     return;
   }
-  idle_.push_back(std::move(buffer));  // within the reserved capacity
+  idle_[idle_count_++] = std::move(buffer);  // move assignment: cannot throw
   idle_bytes_ += bytes;
 }
 
 size_t PayloadPool::idle_count() const {
   std::lock_guard<std::mutex> lock(mtx_);
-  return idle_.size();
+  return idle_count_;
 }
 
 size_t PayloadPool::idle_bytes() const {

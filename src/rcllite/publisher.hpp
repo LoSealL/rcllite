@@ -30,7 +30,7 @@ inline CdrWriter& thread_writer() {
 
 /// A buffer larger than this is handed back after the write instead of
 /// staying on the publishing thread.
-inline constexpr size_t kMaxRetainedWriteBytes = 128u << 20;
+inline constexpr size_t kMaxRetainedWriteBytes = 128u << 20u;
 
 }  // namespace detail
 

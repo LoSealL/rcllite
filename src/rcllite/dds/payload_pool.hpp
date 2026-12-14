@@ -23,7 +23,7 @@ class PayloadPool {
   /// Idle buffers are kept while their total capacity stays within this
   /// budget and their number within kMaxIdleBuffers; anything else goes
   /// back to the allocator.
-  static constexpr size_t kDefaultBudgetBytes = 256u << 20;
+  static constexpr size_t kDefaultBudgetBytes = 256u << 20u;
   static constexpr size_t kMaxIdleBuffers = 64;
 
   explicit PayloadPool(size_t budget_bytes = kDefaultBudgetBytes);
@@ -52,7 +52,10 @@ class PayloadPool {
   const size_t budget_bytes_;
 
   mutable std::mutex mtx_;
+  // Sized once to kMaxIdleBuffers, the first idle_count_ slots in use:
+  // release() must not throw, so it assigns into a slot instead of growing.
   std::vector<std::vector<uint8_t>> idle_;
+  size_t idle_count_ = 0;
   size_t idle_bytes_ = 0;
 };
 
