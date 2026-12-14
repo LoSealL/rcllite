@@ -64,6 +64,27 @@ rcllite_cc_test(
     ],
 )
 
+rcllite_cc_test(
+    name = "payload_pool_test",
+    srcs = ["payload_pool_test.cpp"],
+    deps = [
+        "//src/rcllite:rcllite_under_test",
+        "//tests/mock:mock_ddsc",
+        "@com_google_googletest//:gtest_main",
+    ],
+)
+
+rcllite_cc_test(
+    name = "subscription_test",
+    srcs = ["subscription_test.cpp"],
+    deps = [
+        "//msg:rcl_interfaces",
+        "//src/rcllite:rcllite_under_test",
+        "//tests/mock:mock_ddsc",
+        "@com_google_googletest//:gtest_main",
+    ],
+)
+
 # names/cdr tests never touch DDS at runtime; they link the real library.
 rcllite_cc_test(
     name = "names_test",
@@ -98,6 +119,23 @@ rcllite_cc_test(
 # --- end-to-end tests (real CycloneDDS, bind real sockets) --------------------
 # Tagged "manual": excluded from `bazel test //...`; run explicitly when the
 # environment allows real network traffic.
+
+rcllite_cc_test(
+    name = "buffer_reuse_test",
+    size = "large",
+    srcs = ["buffer_reuse_test.cpp"],
+    tags = ["manual"],
+    # Windows page-fault counters come from psapi (GetProcessMemoryInfo).
+    linkopts = select({
+        "@platforms//os:windows": ["psapi.lib"],
+        "//conditions:default": [],
+    }),
+    deps = [
+        "//msg:rcl_interfaces",
+        "//src/rcllite",
+        "@com_google_googletest//:gtest_main",
+    ],
+)
 
 rcllite_cc_test(
     name = "comms_test",

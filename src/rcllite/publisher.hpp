@@ -16,6 +16,23 @@
 #include "rcllite/names.hpp"
 
 namespace rcl {
+namespace detail {
+
+/// The serialization buffer a publishing thread keeps between publishes: a
+/// steady stream of same-sized samples then pays neither the allocation nor
+/// the first-touch page faults of a fresh buffer per sample.  One buffer
+/// per thread, sized to the largest message that thread published.  Not
+/// reentrant — a message's serialize() must not publish on the same thread.
+inline CdrWriter& thread_writer() {
+  thread_local CdrWriter writer;
+  return writer;
+}
+
+/// A buffer larger than this is handed back after the write instead of
+/// staying on the publishing thread.
+inline constexpr size_t kMaxRetainedWriteBytes = 128u << 20;
+
+}  // namespace detail
 
 template <typename MessageT>
 class Publisher {
@@ -33,15 +50,21 @@ class Publisher {
   }
 
   /// Serialize with the message's MessageType support and publish.
+  /// Serializes into a per-thread buffer reused across calls, so a steady
+  /// stream of large samples stops re-faulting fresh memory every time.
   /// With `QoS::wait_forever()`/`wait_for()` the call blocks while the
   /// in-flight window (keep-last depth) awaits reader acknowledgement —
   /// returns false if that wait timed out (nothing written).  Throws if the
   /// write itself fails.  Safe to call from any thread.
   bool publish(const MessageT& msg) {
-    CdrWriter w;
+    CdrWriter& w = detail::thread_writer();
+    w.reset();
     MessageT::serialize(msg, w);
     const dds::WriteStatus status =
         writer_->write(w.payload().data(), w.payload().size());
+    if (w.payload().capacity() > detail::kMaxRetainedWriteBytes) {
+      w.release();
+    }
     if (status == dds::WriteStatus::Failed) {
       throw Error(vila::InternalError("publish failed on {}", ros_topic_));
     }

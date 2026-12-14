@@ -158,4 +158,25 @@ TEST_F(PublisherTest, NoWaitPolicyPublishesFreely) {
   EXPECT_EQ(mock_dds::written(writer).size(), 20u);
 }
 
+TEST_F(PublisherTest, ReusedWriterKeepsTheWireBytesExact) {
+  auto node = std::make_shared<rcl::Node>("pub_node");
+  auto pub = node->create_publisher<Parameter>("chatter");
+  const dds_entity_t writer = mock_dds::last_writer();
+
+  // The second publish serializes into the buffer the first one used.
+  Parameter big;
+  big.name = "big";
+  big.value.byte_array_value.assign(8192, 0x5A);
+  Parameter small;
+  small.name = "s";
+  EXPECT_TRUE(pub->publish(big));
+  EXPECT_TRUE(pub->publish(small));
+
+  const auto& sent = mock_dds::written(writer);
+  ASSERT_EQ(sent.size(), 2u);
+  rcl::CdrWriter fresh;
+  Parameter::serialize(small, fresh);
+  EXPECT_EQ(sent[1], fresh.payload());
+}
+
 }  // namespace

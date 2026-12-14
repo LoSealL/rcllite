@@ -1,0 +1,60 @@
+// Copyright 2026 rcllite contributors
+// Licensed under the Apache License, Version 2.0
+//
+// Free list of opaque-CDR payload buffers shared by the serdata path.
+#ifndef RCLLITE_DDS_PAYLOAD_POOL_HPP_
+#define RCLLITE_DDS_PAYLOAD_POOL_HPP_
+
+#include <cstddef>
+#include <cstdint>
+#include <mutex>
+#include <vector>
+
+namespace rcl {
+namespace dds {
+
+/// Recycles the payload buffers of opaque-CDR serdata.  Without it every
+/// sample allocates and first-touches a fresh buffer, which for
+/// multi-megabyte payloads costs far more than the copy itself; a recycled
+/// buffer only pays for the copy.  Thread-safe: buffers are released on
+/// whichever thread drops the last serdata reference.
+class PayloadPool {
+ public:
+  /// Idle buffers are kept while their total capacity stays within this
+  /// budget; anything else goes back to the allocator.
+  static constexpr size_t kDefaultBudgetBytes = 256u << 20;
+
+  explicit PayloadPool(size_t budget_bytes = kDefaultBudgetBytes);
+
+  PayloadPool(const PayloadPool&) = delete;
+  PayloadPool& operator=(const PayloadPool&) = delete;
+
+  /// A buffer of exactly `size` bytes.  A recycled buffer keeps its old
+  /// contents (only a grown tail is zero-filled); the caller overwrites it.
+  /// The smallest idle buffer that is large enough wins, so a stream of
+  /// small samples does not pin the buffers a large one needs.
+  std::vector<uint8_t> acquire(size_t size);
+
+  /// Offer a buffer for reuse.  Dropped when it would exceed the budget.
+  void release(std::vector<uint8_t>&& buffer);
+
+  size_t budget_bytes() const { return budget_bytes_; }
+
+  /// Total capacity currently held idle (diagnostics and tests).
+  size_t idle_bytes() const;
+
+ private:
+  const size_t budget_bytes_;
+
+  mutable std::mutex mtx_;
+  std::vector<std::vector<uint8_t>> idle_;
+  size_t idle_bytes_ = 0;
+};
+
+/// The process-wide pool the serdata path uses.
+PayloadPool& shared_payload_pool();
+
+}  // namespace dds
+}  // namespace rcl
+
+#endif  // RCLLITE_DDS_PAYLOAD_POOL_HPP_

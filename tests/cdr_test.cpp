@@ -8,18 +8,34 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "rcllite/service.hpp"
 #include "rcllite_types/builtin_interfaces/time.hpp"
 #include "rcllite_types/rcl_interfaces/get_parameters.hpp"
 #include "rcllite_types/rcl_interfaces/parameter.hpp"
+#include "rcllite_types/rcl_interfaces/parameter_event.hpp"
 #include "rcllite_types/rosgraph_msgs/clock.hpp"
 
 namespace {
 
 using rcl::CdrReader;
 using rcl::CdrWriter;
+using rcl_interfaces::msg::Parameter;
+using rcl_interfaces::msg::ParameterEvent;
+
+Parameter make_parameter(const std::string& name, size_t bytes) {
+  Parameter p;
+  p.name = name;
+  p.value.type = 9;  // PARAMETER_BYTE_ARRAY
+  p.value.byte_array_value.assign(bytes, 0x5A);
+  p.value.bool_array_value = {true, false};
+  p.value.integer_array_value = {1, -2};
+  p.value.double_array_value = {0.5};
+  p.value.string_array_value = {name};
+  return p;
+}
 
 void expect_bytes(const std::vector<uint8_t>& actual, std::vector<uint8_t> expected) {
   ASSERT_EQ(actual.size(), expected.size()) << "payload length mismatch";
@@ -150,6 +166,58 @@ TEST(Cdr, StringSequenceHelpers) {
   EXPECT_EQ(out.size(), 2u);
   EXPECT_EQ(out[0], "a");
   EXPECT_EQ(out[1], "bc");
+}
+
+TEST(Cdr, ResetRewindsToTheHeaderKeepingTheBuffer) {
+  CdrWriter w;
+  w.write_uint32(0x11223344);
+  const size_t capacity = w.payload().capacity();
+  w.reset();
+  expect_bytes(w.payload(), {0x00, 0x01, 0x00, 0x00});
+  EXPECT_EQ(w.payload().capacity(), capacity);
+  w.write_uint32(7);
+  expect_bytes(w.payload(), {0x00, 0x01, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00});
+}
+
+TEST(Cdr, ReleaseDropsTheBuffer) {
+  CdrWriter w;
+  const std::vector<uint8_t> big(4096, 0x5A);
+  w.write_bytes(big.data(), big.size());
+  const size_t capacity = w.payload().capacity();
+  w.release();
+  expect_bytes(w.payload(), {0x00, 0x01, 0x00, 0x00});
+  EXPECT_LT(w.payload().capacity(), capacity);
+}
+
+TEST(Cdr, DeserializeIntoReusedMessageMatchesFresh) {
+  // A long sample followed by a short one in the same object: the short one
+  // must not inherit anything from the long one, at any nesting depth.
+  ParameterEvent big;
+  big.new_parameters.push_back(make_parameter("p0", 4096));
+  big.new_parameters.push_back(make_parameter("p1", 128));
+  ParameterEvent small;
+  small.new_parameters.push_back(make_parameter("only", 0));
+
+  CdrWriter big_w;
+  ParameterEvent::serialize(big, big_w);
+  CdrWriter small_w;
+  ParameterEvent::serialize(small, small_w);
+
+  ParameterEvent reused;
+  CdrReader big_r(big_w.payload());
+  ASSERT_TRUE(ParameterEvent::deserialize(reused, big_r));
+  CdrReader small_r(small_w.payload());
+  ASSERT_TRUE(ParameterEvent::deserialize(reused, small_r));
+
+  // Serializing writes every field, so byte equality with `small`'s own
+  // encoding means no field kept a value from `big`.
+  CdrWriter again;
+  ParameterEvent::serialize(reused, again);
+  expect_bytes(again.payload(), small_w.payload());
+
+  // ... and the capacity the long sample paid for is still there.
+  ASSERT_EQ(reused.new_parameters.size(), 1u);
+  EXPECT_GE(reused.new_parameters[0].value.byte_array_value.capacity(), 4096u);
 }
 
 }  // namespace

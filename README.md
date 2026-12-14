@@ -75,13 +75,14 @@ bazelisk run //examples/graph:abc_graph   # A→B→C pipeline (registry + topol
 
 Testing happens at two levels:
 
-- **Unit tests** (run by default): the seven suites
-  `client/executor/service/qos/names/cdr/graph_executor` swap the CycloneDDS
-  C API at link time via `tests/mock/mock_ddsc` — no sockets, no discovery,
-  fully deterministic. They cover scenarios that are hard to reproduce
-  reliably on a real network: async callbacks, timeout paths, error injection
-  (write failures, malformed samples), dynamic executor attach/detach, QoS
-  translation, topology config validation / registry instantiation, etc.
+- **Unit tests** (run by default): the suites
+  `client/executor/graph_executor/publisher/service/qos/names/dds_config/cdr/payload_pool/subscription`
+  swap the CycloneDDS C API at link time via `tests/mock/mock_ddsc` — no
+  sockets, no discovery, fully deterministic. They cover scenarios that are
+  hard to reproduce reliably on a real network: async callbacks, timeout
+  paths, error injection (write failures, malformed samples), dynamic executor
+  attach/detach, QoS translation, topology config validation / registry
+  instantiation, buffer reuse / message ownership, etc.
 - **End-to-end tests** (`manual` tag, real network, run manually):
   `bazelisk test //tests:comms_test //tests:qos_e2e_test`
   covering full-stack communication (pub/sub, services, parameters) and QoS
@@ -179,6 +180,14 @@ int main()
   node->create_subscription<rcl_interfaces::msg::Parameter>(
     "echo", [](const rcl_interfaces::msg::Parameter & m) { /* ... */ });
 
+  // Keep a sample without copying it: a callback that takes a shared_ptr owns
+  // the message, may hold it for as long as it needs and drop it on any
+  // thread (queue it for a worker, for instance).
+  node->create_subscription<rcl_interfaces::msg::Parameter>(
+    "frames", [](std::shared_ptr<const rcl_interfaces::msg::Parameter> m) {
+      /* queue std::move(m) ... */
+    });
+
   rcl::spin(node);   // or assemble your own Executor
 }
 ```
@@ -250,6 +259,18 @@ default values). `wstring` is not supported yet.
 - Callbacks (subscriptions, services, parameter services) are dispatched on
   the `Executor::spin` thread; within a single executor callbacks are
   naturally serialized — no locking needed.
+- A subscription callback takes either `const T&`, valid for the duration of
+  the call only (the sample is deserialized into a scratch message the
+  subscription reuses for every sample, so `deserialize` has to assign every
+  field — the generated code does), or `std::shared_ptr<const T>`, which it
+  may keep and drop on any thread: keeping a sample then costs a reference
+  count instead of a copy, and rcllite recycles the message once the last
+  holder lets go.
+- Serialization buffers are reused, which changes nothing on the wire and
+  only removes the allocation and first-touch page faults of a fresh buffer
+  per sample: `publish` serializes into a buffer kept per publishing thread
+  (released after the write above 128 MiB), and sample payloads are recycled
+  through a process-wide pool with a 256 MiB idle budget.
 - Synchronous `Client::call` requires the executor to spin in another thread.
 
 ## QoS subset

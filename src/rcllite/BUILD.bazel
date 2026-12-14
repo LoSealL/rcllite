@@ -9,6 +9,7 @@ package(default_visibility = ["//visibility:public"])
 # Sources shared by the real library and the mock-linked test library.
 RCLLITE_SRCS = [
     "dds/entities.cpp",
+    "dds/payload_pool.cpp",
     "dds/raw_serdata.cpp",
     "executor.cpp",
     "graph.cpp",

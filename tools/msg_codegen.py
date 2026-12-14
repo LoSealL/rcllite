@@ -265,6 +265,9 @@ def emit_deserialize(member: Member) -> str:
         # the `n > remaining` guard rejects corrupt/hostile lengths before
         # the resize could allocate gigabytes (every element needs >= 1 byte)
         guard = "if (n > r.remaining()) { return false; }\n    "
+        # resize(n) without a clear(): a message reused across samples keeps
+        # its capacity (and, for nested sequences, the capacity of the
+        # elements it still holds); every element is overwritten below.
         if t in PRIM:
             # Bulk read (the serialize side's mirror): one aligned memcpy.
             # bool keeps the loop (std::vector<bool> is bit-packed).
@@ -272,14 +275,14 @@ def emit_deserialize(member: Member) -> str:
                 return (
                     f"{{\n    r.align_to(4);\n    "
                     f"const uint32_t n = r.read_uint32();\n    {guard}"
-                    f"{f_}.clear(); {f_}.resize(n);\n    "
+                    f"{f_}.resize(n);\n    "
                     f"for (uint32_t i = 0; i < n; ++i) {{ "
                     f"{f_}[i] = r.read_{PRIM[t][0]}(); }}\n  }}"
                 )
             return (
                 f"{{\n    r.align_to(4);\n    "
                 f"const uint32_t n = r.read_uint32();\n    {guard}"
-                f"{f_}.clear(); {f_}.resize(n);\n    "
+                f"{f_}.resize(n);\n    "
                 f"if (n) {{ r.align_to({PRIM[t][1]});"
                 f" r.read_bytes({f_}.data(), n * sizeof({CPP_PRIM[t]})); }}\n  }}"
             )
@@ -295,7 +298,7 @@ def emit_deserialize(member: Member) -> str:
         return (
             f"{{\n    r.align_to(4);\n    "
             f"const uint32_t n = r.read_uint32();\n    {guard}"
-            f"{f_}.clear(); {f_}.resize(n);\n    "
+            f"{f_}.resize(n);\n    "
             f"for (auto & e : {f_}) {{ if (!{pkg}::msg::{nm}::deserialize(e, r)) "
             f"{{ return false; }} }}\n  }}"
         )
