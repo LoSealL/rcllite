@@ -58,6 +58,9 @@ class Node : public std::enable_shared_from_this<Node> {
   std::shared_ptr<class Publisher<MessageT>> create_publisher(
       const std::string& topic, const QoS& qos = QoS::Default());
 
+  /// `callback` takes either `const MessageT&` — valid for the duration of
+  /// the call only — or `std::shared_ptr<const MessageT>`, which it may keep
+  /// and drop on any thread (see Subscription).
   template <typename MessageT, typename CallbackT>
   std::shared_ptr<class Subscription<MessageT>> create_subscription(
       const std::string& topic, CallbackT&& callback, const QoS& qos = QoS::Default());

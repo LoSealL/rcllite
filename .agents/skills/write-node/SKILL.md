@@ -48,7 +48,14 @@ bool ok = pub->publish(msg, std::chrono::seconds(1)); // 背压：无订阅者�
 pub->get_subscription_count();                        // 当前匹配的订阅者数
 
 node->create_subscription<rcl_interfaces::msg::Parameter>(
-    "chatter", [](const rcl_interfaces::msg::Parameter& m) { /* ... */ });
+    "chatter", [](const rcl_interfaces::msg::Parameter& m) { /* ... */ });   // m 只在回调期间有效
+
+// 需要留存样本时用 shared_ptr 回调：只加引用计数，不拷贝；可持有任意久、
+// 可在任意线程释放（入队给工作线程等）。
+node->create_subscription<rcl_interfaces::msg::Parameter>(
+    "frames", [](std::shared_ptr<const rcl_interfaces::msg::Parameter> m) {
+      /* queue.push_back(std::move(m)); */
+    });
 ```
 
 **Service / Client**：
@@ -145,6 +152,10 @@ std::thread spinner([&executor]() { executor.spin(); });
   不要在 executor 回调里调用（除非有意卡住 spin 线程）。
 - 回调（订阅、服务、参数服务）：统一在 `Executor::spin` 线程内派发；
   **单 executor 内回调串行，无需加锁**。
+- 订阅回调：`const T&` 的引用只在回调期间有效，要留存就拷贝，或改用
+  `std::shared_ptr<const T>` 回调（留存只加引用计数）。`const T&` 回调的样本
+  反序列化进订阅复用的 scratch，手写消息类型的 `deserialize` 必须给每个字段
+  赋值（生成代码满足）。
 - 同步 `Client::call` 需要 executor 在另一线程 spin，否则死等。
 - `spin` / `spin_once` 不可在持有回调内锁的情况下调用。
 

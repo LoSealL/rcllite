@@ -8,6 +8,7 @@
 
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 #include "rcllite/exception.hpp"
@@ -32,10 +33,23 @@ template <typename MessageT, typename CallbackT>
 std::shared_ptr<Subscription<MessageT>> Node::create_subscription(
     const std::string& topic, CallbackT&& callback, const QoS& qos) {
   const std::string fqn = expand_topic_name(topic, ns_);
-  auto sub = std::make_shared<Subscription<MessageT>>(
-      *ppant_, fqn,
-      typename Subscription<MessageT>::Callback(std::forward<CallbackT>(callback)),
-      qos);
+  std::shared_ptr<Subscription<MessageT>> sub;
+  // A callback that takes the message by const reference (including a
+  // generic lambda) borrows it; one that takes a shared_ptr owns it.
+  if constexpr (std::is_invocable_v<CallbackT&, const MessageT&>) {
+    sub = std::make_shared<Subscription<MessageT>>(
+        *ppant_, fqn,
+        typename Subscription<MessageT>::Callback(std::forward<CallbackT>(callback)),
+        qos);
+  } else {
+    static_assert(std::is_invocable_v<CallbackT&, std::shared_ptr<const MessageT>>,
+                  "a subscription callback takes const MessageT& or "
+                  "std::shared_ptr<const MessageT>");
+    sub = std::make_shared<Subscription<MessageT>>(
+        *ppant_, fqn,
+        typename Subscription<MessageT>::OwnCallback(std::forward<CallbackT>(callback)),
+        qos);
+  }
   note_sub_topic(fqn);
   add_entity(sub);
   return sub;

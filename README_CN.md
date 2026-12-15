@@ -65,11 +65,12 @@ bazelisk run //examples/graph:abc_graph   # A→B→C 流水线（registry + 拓
 
 测试分两层：
 
-- **单元测试**（默认运行）：`client/executor/service/qos/names/cdr/graph_executor`
-  七组测试通过 `tests/mock/mock_ddsc` 在链接级替换 CycloneDDS C API —— 无
+- **单元测试**（默认运行）：
+  `client/executor/graph_executor/publisher/service/qos/names/dds_config/cdr/payload_pool/subscription`
+  各组测试通过 `tests/mock/mock_ddsc` 在链接级替换 CycloneDDS C API —— 无
   socket、无发现、完全确定性，可覆盖异步回调、超时路径、错误注入（写失败、
-  畸形样本）、executor 动态挂载/摘除、QoS 翻译、拓扑配置校验/注册表实例化等
-  难以在真实网络上稳定复现的场景。
+  畸形样本）、executor 动态挂载/摘除、QoS 翻译、拓扑配置校验/注册表实例化、
+  缓冲区复用/消息所有权等难以在真实网络上稳定复现的场景。
 - **端到端测试**（`manual` 标签，需真实网络，手动运行）：
   `bazelisk test //tests:comms_test //tests:qos_e2e_test`
   覆盖真实 RTPS 回环下的全栈通信（pub/sub、服务、参数）与 QoS 行为
@@ -146,6 +147,13 @@ int main()
   node->create_subscription<rcl_interfaces::msg::Parameter>(
     "echo", [](const rcl_interfaces::msg::Parameter & m) { /* ... */ });
 
+  // 不拷贝就留住样本：回调参数是 shared_ptr 即拥有该消息，可长期持有、
+  // 可在任意线程释放（例如投进工作线程的队列）。
+  node->create_subscription<rcl_interfaces::msg::Parameter>(
+    "frames", [](std::shared_ptr<const rcl_interfaces::msg::Parameter> m) {
+      /* 入队 std::move(m) ... */
+    });
+
   rcl::spin(node);   // 或自行组合 Executor
 }
 ```
@@ -204,6 +212,13 @@ rcllite_msg_library(
   阻塞变体（`publish(msg, timeout)`、`wait_for_subscribers`）会停住调用线程。
 - 回调（订阅、服务、参数服务）统一在 `Executor::spin` 的线程内派发，
   单 executor 内回调天然串行，无需加锁。
+- 订阅回调两种签名：`const T&` 只在回调期间有效（样本反序列化进订阅自己
+  复用的 scratch，故 `deserialize` 必须给每个字段赋值——生成代码满足）；
+  `std::shared_ptr<const T>` 可留存、可在任意线程释放，留存只加引用计数、
+  不再拷贝，最后一个持有者放手后消息由 rcllite 回收。
+- 序列化缓冲会复用，线协议不变，只省掉每个样本「新分配 + 首次缺页」：
+  `publish` 用每线程一份的缓冲（超过 128 MiB 写完即还），样本载荷走进程级
+  空闲表（空闲预算 256 MiB）。
 - 同步 `Client::call` 需要 executor 在另一线程 spin。
 
 ## QoS 子集

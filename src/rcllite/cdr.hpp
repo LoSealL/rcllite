@@ -24,12 +24,16 @@ namespace rcl {
 /// encapsulation header, exactly like an rmw_serialized_message_t.
 class CdrWriter {
  public:
-  CdrWriter() {
-    // CDR encapsulation header: CDR_LE, no options.
-    buf_.push_back(0x00);
-    buf_.push_back(0x01);
-    buf_.push_back(0x00);
-    buf_.push_back(0x00);
+  CdrWriter() { reset(); }
+
+  /// Rewind to the encapsulation header, keeping the allocated capacity so
+  /// the next message serializes into memory that is already faulted in.
+  void reset() { buf_.assign(kEncapsulationHeader, kEncapsulationHeader + 4); }
+
+  /// Give the buffer back to the allocator; the writer is usable again
+  /// after reset().
+  void release() {
+    std::vector<uint8_t>(kEncapsulationHeader, kEncapsulationHeader + 4).swap(buf_);
   }
 
   const std::vector<uint8_t>& payload() const { return buf_; }
@@ -76,6 +80,9 @@ class CdrWriter {
   }
 
  private:
+  // CDR encapsulation header: CDR_LE, no options.
+  static constexpr uint8_t kEncapsulationHeader[4] = {0x00, 0x01, 0x00, 0x00};
+
   std::vector<uint8_t> buf_;
 };
 

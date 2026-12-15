@@ -90,7 +90,8 @@ bazelisk test //tests/...      # 单元测试必须通过（mock ddsc，无网�
 
 - 单元测试通过 `tests/mock/mock_ddsc` 在链接级替换 CycloneDDS C API——新功能
   必须在这里覆盖（异步回调、超时、错误注入等），不要依赖真实网络测试。
-  现有七组：client / executor / service / qos / names / cdr / graph_executor。
+  现有十一组：client / executor / graph_executor / publisher / service / qos /
+  names / dds_config / cdr / payload_pool / subscription。
 - 端到端测试带 `manual` 标签（真实 socket），只在环境允许时手动运行：
   `bazelisk test //tests:comms_test //tests:qos_e2e_test`。
 - Python 侧：`pip install -e ".[test]"` 后 `pytest`（配置在 pyproject.toml）。
@@ -127,3 +128,10 @@ bazelisk test //tests/...      # 单元测试必须通过（mock ddsc，无网�
 - 回调统一在 `Executor::spin` 线程内派发，单 executor 内串行、无需加锁；
   `publish` / `async_send_request` 可在任意线程调用；同步 `Client::call`
   需要 executor 在另一线程 spin。写示例与文档时遵守此线程模型。
+- 订阅回调两种签名：`const T&` 只在回调期间有效（样本反序列化进订阅自己
+  复用的 scratch，所以 `deserialize` 必须给每个字段赋值——生成代码满足，手写
+  类型要自查）；`std::shared_ptr<const T>` 可留存、可在任意线程释放，留存只加
+  引用计数、不再拷贝，最后一个持有者放手后消息回到订阅的空闲表。
+- 缓冲区复用只省「新分配 + 首次缺页」，线协议不变：`publish` 用每线程一份的
+  序列化缓冲（超过 128 MiB 写完即还）；serdata 载荷走
+  `dds/payload_pool.hpp` 的进程级空闲表（预算 256 MiB、最多 64 个，超出还给分配器）。

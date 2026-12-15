@@ -7,8 +7,10 @@
 #include <functional>
 #include <new>
 #include <string>
+#include <utility>
 
 #include "dds/ddsi/q_radmin.h"
+#include "rcllite/dds/payload_pool.hpp"
 
 namespace rcl {
 namespace dds {
@@ -23,7 +25,12 @@ void raw_resize(RawSerdata* d, size_t requested) {
   // CycloneDDS' network path may read up to the next 4-byte boundary; pad
   // the buffer so those reads stay in bounds.
   const size_t pad = (0u - static_cast<unsigned int>(requested)) % 4u;
-  d->payload.assign(requested + pad, 0);
+  // Recycled buffers still hold the previous sample's bytes; every byte up
+  // to `requested` is overwritten by the caller, the pad is zeroed here.
+  d->payload = shared_payload_pool().acquire(requested + pad);
+  if (pad != 0) {
+    std::memset(d->payload.data() + requested, 0, pad);
+  }
 }
 
 bool raw_eqkey(const struct ddsi_serdata*, const struct ddsi_serdata*) {
@@ -139,7 +146,11 @@ bool raw_untyped_to_sample(const struct ddsi_sertype*, const struct ddsi_serdata
   return false;
 }
 
-void raw_free(struct ddsi_serdata* dcmn) { delete as_raw(dcmn); }
+void raw_free(struct ddsi_serdata* dcmn) {
+  auto* d = as_raw(dcmn);
+  shared_payload_pool().release(std::move(d->payload));
+  delete d;
+}
 
 size_t raw_print(const struct ddsi_sertype*, const struct ddsi_serdata* dcmn, char* buf,
                  size_t size) {
