@@ -207,6 +207,13 @@ struct GraphExecutor::Impl {
   }
 
   ~Impl() {
+    {
+      // Node workers may still call mark_batch_finished() while the nodes
+      // are destroyed below; stop lifecycle traffic while the state is
+      // still whole (see report_batch_finished/schedule_pass).
+      std::lock_guard<std::mutex> lock(lifecycle_mtx);
+      stopping = true;
+    }
     running.store(false, std::memory_order_relaxed);
     executor.cancel();
     for (auto& thread : deinit_threads) {
@@ -531,13 +538,13 @@ struct GraphExecutor::Impl {
   }
 
   void report_batch_finished(size_t class_index) {
-    {
-      std::lock_guard<std::mutex> lock(lifecycle_mtx);
-      if (batch_done[class_index]) {
-        return;  // repeats never re-schedule
-      }
-      batch_done[class_index] = true;
+    std::lock_guard<std::mutex> lock(lifecycle_mtx);
+    if (stopping || batch_done[class_index]) {
+      return;  // shutdown in flight, or a repeat: never re-schedule
     }
+    batch_done[class_index] = true;
+    // Under the lock: ~Impl sets `stopping` under it, so a trigger call can
+    // never outlive the lifecycle state.
     lifecycle_trigger->trigger();
   }
 
@@ -614,6 +621,9 @@ struct GraphExecutor::Impl {
     std::function<void()> finished_callback;
     {
       std::lock_guard<std::mutex> lock(lifecycle_mtx);
+      if (stopping) {
+        return;  // teardown: the lifecycle must not touch dying nodes
+      }
       schedule_locked();
       if (all_done_locked() && !finished_fired) {
         finished_fired = true;
@@ -625,16 +635,11 @@ struct GraphExecutor::Impl {
     }
   }
 
-  // Declared first so it is destroyed last: the executor holds shared node
-  // references that must drop after the endpoint owners are gone.
-  Executor executor;
-  std::vector<NodeEntry> nodes;
-  std::atomic<bool> running{true};
-  std::vector<std::thread> pub_threads;
-
-  // Lifecycle state (all under lifecycle_mtx).  Declared after `nodes` so
-  // the joins in ~Impl run before the nodes destruct: deinit threads touch
-  // node state and must never outlive it.
+  // Lifecycle state (all under lifecycle_mtx).  Declared BEFORE `executor`
+  // so it is destroyed after it: the executor holds the last node
+  // references, so a node dies inside ~Executor, and its worker may still
+  // report a finished batch from the node's destructor (the sinks capture
+  // `this`).
   std::mutex gate_mtx;              ///< Guards gate_state.
   std::condition_variable gate_cv;  ///< Wakes parked source workers.
   GateState gate_state = GatePending;
@@ -649,10 +654,19 @@ struct GraphExecutor::Impl {
   std::vector<DeinitState> deinit_state;      ///< Class idx -> state.
   double deinit_drain_s = 0.3;
   bool finished_fired = false;
+  bool stopping = false;  ///< ~Impl ran: lifecycle traffic is over.
   std::function<void()> on_finished_callback;
   std::function<void()> on_shutdown_callback;
   std::shared_ptr<LifecycleTrigger> lifecycle_trigger;  ///< The executor-side hook.
   std::vector<std::thread> deinit_threads;  ///< Joined in ~Impl before the nodes die.
+
+  // Destroyed after `nodes`, so its shared node references drop once the
+  // endpoint owners are gone -- that is where the nodes die.
+  Executor executor;
+
+  std::vector<NodeEntry> nodes;
+  std::atomic<bool> running{true};
+  std::vector<std::thread> pub_threads;
 };
 
 GraphExecutor::GraphExecutor(const std::string& json_topology)
