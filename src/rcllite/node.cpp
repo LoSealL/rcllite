@@ -124,6 +124,24 @@ void Node::set_lifecycle_sink(LifecycleSink sink) {
   lifecycle_sink_ = std::move(sink);
 }
 
+void Node::mark_inputs_complete() {
+  std::function<void(Node&)> report;
+  {
+    std::lock_guard<std::mutex> lock(lifecycle_mtx_);
+    report = lifecycle_sink_.inputs_complete;
+    if (!report) {
+      // A host built against the old single-sink API still schedules the
+      // deinit; it just cannot distinguish inputs-complete from flushed.
+      report = lifecycle_sink_.batch_finished;
+    }
+  }
+  if (report) {
+    report(*this);
+  } else {
+    RCLLITE_LOGW("{}: mark_inputs_complete with no lifecycle sink installed", fq_name_);
+  }
+}
+
 void Node::mark_batch_finished() {
   std::function<void(Node&)> report;
   {
@@ -133,8 +151,7 @@ void Node::mark_batch_finished() {
   if (report) {
     report(*this);
   } else {
-    RCLLITE_LOGW("{}: mark_batch_finished with no lifecycle sink installed",
-                 fq_name_);
+    RCLLITE_LOGW("{}: mark_batch_finished with no lifecycle sink installed", fq_name_);
   }
 }
 

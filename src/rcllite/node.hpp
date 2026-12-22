@@ -144,22 +144,33 @@ class Node : public std::enable_shared_from_this<Node> {
   /// cross-process coordination: a remote-backed host can feed the same
   /// events from off-process nodes.
   struct LifecycleSink {
-    /// mark_batch_finished() lands here (the executor may then run
-    /// on_deinit once the feeders are done).
+    /// mark_batch_finished() lands here after on_deinit() returned: the
+    /// node's outputs are flushed.  Sources whose stream already ended may
+    /// call it before deinit.
     std::function<void(Node&)> batch_finished;
     /// request_graph_shutdown() lands here (window closed, fatal error).
     std::function<void()> shutdown_requested;
     /// Park a streaming worker until the whole graph wired (every on_init
     /// ran); false = the graph is unwinding, exit without streaming.
     std::function<bool()> wait_graph_active;
+    /// mark_inputs_complete() lands here: the node has no more input work,
+    /// so the executor may run on_deinit once the feeders are done.  A host
+    /// that predates this field falls back to batch_finished (same scheduling,
+    /// without the post-flush distinction).
+    std::function<void(Node&)> inputs_complete;
   };
 
   /// Install the lifecycle sink; must precede on_init().
   void set_lifecycle_sink(LifecycleSink sink);
 
-  /// Report this node's batch complete.  Idempotence is the host's call
-  /// (the executor ignores repeats).  Without a sink: a logged no-op, so
-  /// unhosted nodes never hang anything.
+  /// Report this node's inputs complete: it may be deinitialized once its
+  /// feeders are done.  Without a sink: a logged no-op.
+  void mark_inputs_complete();
+
+  /// Report this node's batch complete and its outputs flushed.  The
+  /// executor calls it after on_deinit() returned; a source whose stream
+  /// already ended may call it directly.  Idempotence is the host's call.
+  /// Without a sink: a logged no-op, so unhosted nodes never hang anything.
   void mark_batch_finished();
 
   /// Ask the host to stop the whole graph (window closed, fatal error).

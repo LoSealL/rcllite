@@ -378,6 +378,7 @@ struct GraphExecutor::Impl {
     for (size_t ci = 0; ci < class_indices.size(); ++ci) {
       Node::LifecycleSink sink;
       sink.batch_finished = [this, ci](Node&) { report_batch_finished(ci); };
+      sink.inputs_complete = [this, ci](Node&) { report_batch_finished(ci); };
       sink.shutdown_requested = [this] {
         std::function<void()> callback;
         {
@@ -601,6 +602,10 @@ struct GraphExecutor::Impl {
           "-- continuing",
           entry.fq_name);
     }
+    // on_deinit returned: the node's final outputs are out.  Report the
+    // batch finished now; inputs_complete already scheduled this deinit, so
+    // the sink's repeat guard makes this a no-op for the scheduler.
+    entry.node->mark_batch_finished();
     {
       std::lock_guard<std::mutex> lock(lifecycle_mtx);
       deinit_state[class_index] = Done;

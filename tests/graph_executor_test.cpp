@@ -10,11 +10,11 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <map>
-#include <stdexcept>
-#include <chrono>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -287,7 +287,8 @@ RCLLITE_REGISTER_NODE(LifecycleNode);
 // A node whose on_init throws: construction must unwind cleanly.
 class ThrowingInitNode : public rcl::Node {
  public:
-  ThrowingInitNode(const std::string& name, const std::string& ns) : rcl::Node(name, ns) {}
+  ThrowingInitNode(const std::string& name, const std::string& ns)
+      : rcl::Node(name, ns) {}
   void on_init() override { throw std::runtime_error("boom"); }
 };
 
@@ -345,15 +346,64 @@ TEST_F(GraphExecutorTest, DeinitRunsFeederFirstRegardlessOfReportOrder) {
   }
   EXPECT_FALSE(exec.finished());
   node_named(exec, "a")->mark_batch_finished();
-  ASSERT_TRUE(wait_for([&exec] { exec.spin_once(10ms); return exec.finished(); }, 2.0));
+  ASSERT_TRUE(wait_for(
+      [&exec] {
+        exec.spin_once(10ms);
+        return exec.finished();
+      },
+      2.0));
   EXPECT_EQ((std::vector<std::string>{"a", "b", "c"}), LifecycleNode::deinit_order);
 }
 
-TEST_F(GraphExecutorTest, CyclicWiringCollapsesIntoOneUnit) {
-  // Mutual wiring: a -> b and b -> a.  A plain topological walk would
+TEST_F(GraphExecutorTest, InputsCompleteSchedulesDeinit) {
+  // The two-phase contract: mark_inputs_complete() schedules the deinit;
+  // the executor reports mark_batch_finished only after on_deinit returned.
+  LifecycleNode::config = {{"a", {{"/x"}, {}}}, {"b", {{}, {"/x"}}}};
+  LifecycleNode::init_order.clear();
+  LifecycleNode::deinit_order.clear();
+  rcl::GraphExecutor exec(R"({"deinit_drain": 0.0, "nodes": [
+      {"name": "a", "class": "LifecycleNode"},
+      {"name": "b", "class": "LifecycleNode"}]})");
+  node_named(exec, "b")->mark_inputs_complete();
+  node_named(exec, "a")->mark_inputs_complete();
+  ASSERT_TRUE(wait_for(
+      [&exec] {
+        exec.spin_once(10ms);
+        return exec.finished();
+      },
+      2.0));
+  EXPECT_EQ((std::vector<std::string>{"a", "b"}), LifecycleNode::deinit_order);
+}
+
+TEST_F(GraphExecutorTest, LifecycleSinkDispatchesInputsAndBatchSeparately) {
+  auto node = std::make_shared<rcl::Node>("sink");
+  std::atomic<int> inputs{0};
+  std::atomic<int> batches{0};
+  rcl::Node::LifecycleSink sink;
+  sink.inputs_complete = [&inputs](rcl::Node&) { ++inputs; };
+  sink.batch_finished = [&batches](rcl::Node&) { ++batches; };
+  node->set_lifecycle_sink(std::move(sink));
+  node->mark_inputs_complete();
+  EXPECT_EQ(inputs.load(), 1);
+  EXPECT_EQ(batches.load(), 0);
+  node->mark_batch_finished();
+  EXPECT_EQ(batches.load(), 1);
+
+  // Old hosts that only install batch_finished still schedule the deinit.
+  auto legacy = std::make_shared<rcl::Node>("legacy");
+  std::atomic<int> legacyBatches{0};
+  rcl::Node::LifecycleSink legacySink;
+  legacySink.batch_finished = [&legacyBatches](rcl::Node&) { ++legacyBatches; };
+  legacy->set_lifecycle_sink(std::move(legacySink));
+  legacy->mark_inputs_complete();
+  EXPECT_EQ(legacyBatches.load(), 1);
+}
+
+TEST_F(GraphExecutorTest,
+       CyclicWiringCollapsesIntoOneUnit) {  // Mutual wiring: a -> b and b -> a.  A
+                                            // plain topological walk would
   // deadlock; the SCC unit deinits both once both reported.
-  LifecycleNode::config = {
-      {"a", {{"/p"}, {"/q"}}}, {"b", {{"/q"}, {"/p"}}}};
+  LifecycleNode::config = {{"a", {{"/p"}, {"/q"}}}, {"b", {{"/q"}, {"/p"}}}};
   LifecycleNode::init_order.clear();
   LifecycleNode::deinit_order.clear();
   rcl::GraphExecutor exec(R"({"deinit_drain": 0.0, "nodes": [
@@ -365,7 +415,12 @@ TEST_F(GraphExecutorTest, CyclicWiringCollapsesIntoOneUnit) {
   }
   EXPECT_FALSE(exec.finished());
   node_named(exec, "b")->mark_batch_finished();
-  ASSERT_TRUE(wait_for([&exec] { exec.spin_once(10ms); return exec.finished(); }, 2.0));
+  ASSERT_TRUE(wait_for(
+      [&exec] {
+        exec.spin_once(10ms);
+        return exec.finished();
+      },
+      2.0));
   std::lock_guard<std::mutex> lock(LifecycleNode::order_mtx);
   EXPECT_EQ(LifecycleNode::deinit_order.size(), 2U);
 }
@@ -374,10 +429,9 @@ TEST_F(GraphExecutorTest, SccUnitFeedingConsumerWaitsForEveryMember) {
   // p and q form a cycle; both feed r.  A fast sibling (p deinit done)
   // must NOT release r while q still finalizes: the unit counts as done
   // only when EVERY member deinitialized.
-  LifecycleNode::config = {
-      {"p", {{"/p_out"}, {"/q_out"}}},
-      {"q", {{"/q_out", "/feed"}, {"/p_out"}}},
-      {"r", {{}, {"/feed"}}}};
+  LifecycleNode::config = {{"p", {{"/p_out"}, {"/q_out"}}},
+                           {"q", {{"/q_out", "/feed"}, {"/p_out"}}},
+                           {"r", {{}, {"/feed"}}}};
   LifecycleNode::init_order.clear();
   LifecycleNode::deinit_order.clear();
   rcl::GraphExecutor exec(R"({"deinit_drain": 0.0, "nodes": [
@@ -387,7 +441,12 @@ TEST_F(GraphExecutorTest, SccUnitFeedingConsumerWaitsForEveryMember) {
   node_named(exec, "r")->mark_batch_finished();
   node_named(exec, "p")->mark_batch_finished();
   node_named(exec, "q")->mark_batch_finished();
-  ASSERT_TRUE(wait_for([&exec] { exec.spin_once(10ms); return exec.finished(); }, 2.0));
+  ASSERT_TRUE(wait_for(
+      [&exec] {
+        exec.spin_once(10ms);
+        return exec.finished();
+      },
+      2.0));
   std::lock_guard<std::mutex> lock(LifecycleNode::order_mtx);
   const auto& order = LifecycleNode::deinit_order;
   ASSERT_EQ(order.size(), 3U);
@@ -405,7 +464,11 @@ TEST_F(GraphExecutorTest, FinishedCallbackFiresOnce) {
   exec.set_on_finished([&fired] { ++fired; });
   node_named(exec, "a")->mark_batch_finished();
   ASSERT_TRUE(wait_for(
-      [&] { exec.spin_once(10ms); return exec.finished() && fired.load() > 0; }, 2.0));
+      [&] {
+        exec.spin_once(10ms);
+        return exec.finished() && fired.load() > 0;
+      },
+      2.0));
   std::this_thread::sleep_for(50ms);
   EXPECT_EQ(fired.load(), 1);
 }
