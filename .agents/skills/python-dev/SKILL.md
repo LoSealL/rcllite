@@ -18,7 +18,8 @@ python/pyrcllite/          纯 Python 包（定位 3.12）
   executor.py              GraphExecutor（拓扑 → 单进程拉起）+ registered_node_classes()
   __main__.py              独立抓图 CLI：python -m pyrcllite
 src/ffi/rcllite_ffi.cpp    C++ 胶水（TVM FFI，TVM_FFI_DLL_EXPORT_TYPED_FUNC）
-                           //src/ffi:rcllite_ffi 编译为共享库（linkshared）
+                           //src/ffi:rcllite_ffi 编译为共享库（linkshared），
+                           //src/ffi:bundle 把产物拷到 python/pyrcllite/_native/
 apache-tvm-ffi (pip)       FFI 运行时（复用 vila 的机制；Bazel 侧经
                            vila 的 tvm_ffi_extension 从 pip 包发现头与 libtvm_ffi）
 ```
@@ -36,7 +37,7 @@ cancel/status/destroy/registered_nodes）。C++ 侧类型名走
 
 ```bash
 pip install apache-tvm-ffi             # FFI 运行时（Bazel 构建也依赖它，先装）
-bazelisk build //src/ffi:rcllite_ffi   # 产物在 bazel-bin/src/ffi/
+bazelisk build //src/ffi:bundle        # 产物拷到 python/pyrcllite/_native/
 pip install -e ".[test,graph,launch]"  # graph=networkx（GraphML/GEXF/DOT），
                                        # launch=PyYAML（YAML 拓扑）
 ```
@@ -44,12 +45,16 @@ pip install -e ".[test,graph,launch]"  # graph=networkx（GraphML/GEXF/DOT），
 ## 共享库查找顺序（`pyrcllite/_ffi.py`）
 
 1. `$RCLLITE_FFI_LIB` —— 显式指定共享库路径（CI/部署用）
-2. `<workspace>/bazel-bin/src/ffi/` —— 仓库内开发默认命中
+2. `python/pyrcllite/_native/` —— `//src/ffi:bundle` 的落盘位置，也是平台
+   wheel 内置库的位置；仓库内开发默认命中
 3. 当前工作目录
 
-Windows 下加载前会把库所在目录注册为 DLL 搜索目录，以便解析同级运行时
-DLL（libtvm_ffi）。加载失败的报错会列出全部尝试路径——排查时先确认
-`bazelisk build //src/ffi:rcllite_ffi` 是否成功、再看路径列表。
+不探测 bazel-bin / bazel-out 等编译输出目录——那是开发环境布局，客户环境
+里只有 wheel 内置的 `_native/`。Windows 下加载前会把库所在目录注册为 DLL
+搜索目录，以便解析同级运行时 DLL（tvm_ffi）。加载失败的报错会列出全部尝试
+路径——排查时先确认 `bazelisk build //src/ffi:bundle` 是否成功、再看路径
+列表。genrule 的声明输出只是 bazel-out 里的 `bundle.stamp`：手动删掉
+`_native/` 后 Bazel 仍报 up-to-date，需删该 stamp 再 build 才会重拷。
 
 ## 四块能力
 
@@ -144,7 +149,7 @@ Python 查询可用类：`pyrcllite.registered_node_classes()`。端到端参照
    int64 handle；析构要能安全处理并发 spin（参考 `node_destroy`——先 cancel
    再释放）。阻塞调用（spin 等）无需特殊处理：TVM FFI 默认释放 GIL。
 3. `python/pyrcllite/` 加薄包装（类型注解 + docstring，参考 `node.py`）。
-4. 重建：`bazelisk build //src/ffi:rcllite_ffi`（`.py` 改动无需重建）。
+4. 重建：`bazelisk build //src/ffi:bundle`（`.py` 改动无需重建）。
 
 ## Lint 与测试（提交前三件套全绿）
 
@@ -163,7 +168,7 @@ pip install -e ".[test]" && pytest                # testpaths = python/tests
 ## 验证
 
 ```bash
-bazelisk build //src/ffi:rcllite_ffi   # C++ 胶水改动后必须重建
+bazelisk build //src/ffi:bundle      # C++ 胶水改动后必须重建（拷入 _native/）
 python python/examples/bring_up_node.py 10     # 冒烟：ros2 node list 显示 /py_bringup
 python python/examples/run_topology.py python/examples/topology.yaml 5
 python -m pyrcllite --wait 5 -o graph.json     # 抓图（可对照上方两个进程）

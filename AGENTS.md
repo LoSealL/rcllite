@@ -60,8 +60,9 @@ CycloneDDS 0.10.x。
 
 - **Python 绑定 pyrcllite**（`python/pyrcllite/` + `src/ffi/rcllite_ffi.cpp`）：
   基于 TVM FFI（vila 同款机制）的薄封装；覆盖节点初始化/执行、运行图嗅探、
-  拓扑执行。构建：`bazelisk build //src/ffi:rcllite_ffi`，Python 侧定位逻辑见
-  `pyrcllite/_ffi.py`（`$RCLLITE_FFI_LIB` → `bazel-bin/src/ffi/` → cwd）。
+  拓扑执行。构建：`bazelisk build //src/ffi:bundle`（编译 `//src/ffi:rcllite_ffi`
+  并把产物拷到 `python/pyrcllite/_native/`，已 gitignore），Python 侧定位逻辑见
+  `pyrcllite/_ffi.py`（`$RCLLITE_FFI_LIB` → `pyrcllite/_native/` → cwd）。
 - **GraphMonitor**（`src/rcllite/graph.hpp`）：被动观察全域节点——DDS 内建
   topic（端点真相）+ `ros_discovery_info`（节点命名）+ `rt/rosout`（日志环形
   缓冲）三路融合，输出 JSON 快照（nodes/topics/services/edges/endpoints/logs）。
