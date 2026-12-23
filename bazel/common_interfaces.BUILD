@@ -5,11 +5,5 @@
 
 package(default_visibility = ["//visibility:public"])
 
-exports_files(
-    glob([
-        "std_msgs/msg/*.msg",
-        "geometry_msgs/msg/*.msg",
-        "nav_msgs/msg/*.msg",
-        "sensor_msgs/msg/*.msg",
-    ]),
-)
+# Every package, so adding a type touches only //python/pyrcllite:types_sources.
+exports_files(glob(["*/msg/*.msg"]))

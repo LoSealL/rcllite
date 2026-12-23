@@ -10,10 +10,12 @@ LE, alignment relative to the payload start after the 4-byte header).
 # pylint: disable=missing-function-docstring
 
 import struct
-from dataclasses import fields
+from dataclasses import fields, make_dataclass
+from typing import cast
 
 import pytest
 
+from pyrcllite._cdr import CdrWriter, Message
 from pyrcllite.messages import (
     WIRE_TYPES,
     CameraInfo,
@@ -371,3 +373,100 @@ def test_malformed_payloads_raise():
         String.from_cdr(good[:6])  # truncated after the length prefix
     with pytest.raises(ValueError):
         String.from_cdr(b"")  # not even a header
+
+
+# The wire walk is tested by shape, not by message: every primitive as a
+# scalar, an unbounded and a fixed array, alone and at the first, middle and
+# last position among neighbours of other alignments.
+_ACCESSOR = {  # ROS primitive -> the CdrWriter accessor moving it
+    "bool": "boolean",
+    "byte": "uint8",
+    "char": "uint8",
+    "float32": "float32",
+    "float64": "float64",
+    "int8": "int8",
+    "int16": "int16",
+    "int32": "int32",
+    "int64": "int64",
+    "uint8": "uint8",
+    "uint16": "uint16",
+    "uint32": "uint32",
+    "uint64": "uint64",
+}
+_SAMPLE = {
+    "bool": True,
+    "byte": 200,
+    "char": 200,
+    "float32": 1.5,
+    "float64": -2.5,
+    "int8": -7,
+    "int16": -300,
+    "int32": -70000,
+    "int64": -7_000_000_000,
+    "uint8": 200,
+    "uint16": 60000,
+    "uint32": 3_000_000_000,
+    "uint64": 7_000_000_000,
+}
+
+
+def _declared(*wire: tuple[str, str]) -> type[Message]:
+    """A throwaway message that declares exactly ``wire``."""
+    cls = make_dataclass(
+        "Declared",
+        [(name, object, None) for name, _ in wire],
+        bases=(Message,),
+        namespace={"__wire__": wire},
+    )
+    return cast("type[Message]", cls)
+
+
+def _scalar_bytes(wire, values) -> bytes:
+    """The same fields through the scalar accessors alone."""
+    writer = CdrWriter()
+    for name, token in wire:
+        ros_type, _, size = token.partition("[")
+        items = [values[name]] if not size else list(values[name])
+        if size == "]":
+            writer.uint32(len(items))
+        for item in items:
+            if ros_type == "string":
+                writer.string(item)
+            else:
+                getattr(writer, _ACCESSOR[ros_type])(item)
+    return writer.payload()
+
+
+@pytest.mark.parametrize("ros_type", [*_ACCESSOR, "string"])
+def test_wire_walk_covers_every_shape(ros_type):
+    is_string = ros_type == "string"
+    sample: object = "s" if is_string else _SAMPLE[ros_type]
+    blob = ros_type in ("byte", "char", "uint8")  # their [] fields are bytes
+    neighbours = (("a", "uint8", 1), ("b", "string", "q"))
+    shapes: list[tuple[str, object]] = [
+        (ros_type, sample),
+        (f"{ros_type}[]", b"" if blob else []),
+        (f"{ros_type}[]", bytes([_SAMPLE[ros_type]] * 3) if blob else [sample] * 3),
+        (f"{ros_type}[2]", [sample] * 2),
+    ]
+    for token, value in shapes:
+        probed = ("x", token, value)
+        layouts = (
+            (probed,),
+            (probed, *neighbours),
+            (neighbours[0], probed, neighbours[1]),
+            (*neighbours, probed),
+        )
+        for fields_ in layouts:
+            declared = _declared(*[(n, t) for n, t, _ in fields_])
+            values = {n: v for n, _, v in fields_}
+            msg = declared(**values)
+            payload = msg.serialize()
+            assert payload == _scalar_bytes([(n, t) for n, t, _ in fields_], values)
+            assert declared.from_cdr(payload) == msg
+
+
+def test_wire_walk_rejects_a_wrong_sized_fixed_array():
+    declared = _declared(("cov", "float64[9]"))
+    with pytest.raises(ValueError, match=r"float64\[9\]: 3 elements"):
+        declared(**{"cov": [0.0] * 3}).serialize()

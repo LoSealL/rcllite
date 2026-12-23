@@ -3,7 +3,8 @@
 
 ``bazelisk run //tests:py_types_update`` rewrites this file from the
 sources below; ``bazelisk test //tests:py_types_up_to_date`` fails while
-it differs from them.  The wire rules are those of ``_cdr.py``.
+it differs from them.  Each class only declares its fields: ``__wire__``
+repeats the ``.msg`` lines and ``_cdr.py`` walks it.
 
 Sources:
   builtin_interfaces/msg/Time.msg
@@ -23,10 +24,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import ClassVar
 
-from ._cdr import CdrReader, CdrWriter, Message
-
-# Each method moves the field its line names.
-# pylint: disable=missing-function-docstring,protected-access,unused-argument
+from ._cdr import Message
 
 
 @dataclass
@@ -34,17 +32,13 @@ class Time(Message):
     """builtin_interfaces/msg/Time."""
 
     __type_name__: ClassVar[str] = "builtin_interfaces/msg/Time"
+    __wire__: ClassVar[tuple[tuple[str, str], ...]] = (
+        ("sec", "int32"),
+        ("nanosec", "uint32"),
+    )
 
     sec: int = 0
     nanosec: int = 0
-
-    def _write(self, writer: CdrWriter) -> None:
-        writer.int32(self.sec)
-        writer.uint32(self.nanosec)
-
-    @classmethod
-    def _read(cls, reader: CdrReader) -> Time:
-        return cls(sec=reader.int32(), nanosec=reader.uint32())
 
 
 @dataclass
@@ -52,19 +46,15 @@ class Point(Message):
     """geometry_msgs/msg/Point."""
 
     __type_name__: ClassVar[str] = "geometry_msgs/msg/Point"
+    __wire__: ClassVar[tuple[tuple[str, str], ...]] = (
+        ("x", "float64"),
+        ("y", "float64"),
+        ("z", "float64"),
+    )
 
     x: float = 0.0
     y: float = 0.0
     z: float = 0.0
-
-    def _write(self, writer: CdrWriter) -> None:
-        writer.float64(self.x)
-        writer.float64(self.y)
-        writer.float64(self.z)
-
-    @classmethod
-    def _read(cls, reader: CdrReader) -> Point:
-        return cls(x=reader.float64(), y=reader.float64(), z=reader.float64())
 
 
 @dataclass
@@ -72,26 +62,17 @@ class Quaternion(Message):
     """geometry_msgs/msg/Quaternion."""
 
     __type_name__: ClassVar[str] = "geometry_msgs/msg/Quaternion"
+    __wire__: ClassVar[tuple[tuple[str, str], ...]] = (
+        ("x", "float64"),
+        ("y", "float64"),
+        ("z", "float64"),
+        ("w", "float64"),
+    )
 
     x: float = 0.0
     y: float = 0.0
     z: float = 0.0
     w: float = 1.0
-
-    def _write(self, writer: CdrWriter) -> None:
-        writer.float64(self.x)
-        writer.float64(self.y)
-        writer.float64(self.z)
-        writer.float64(self.w)
-
-    @classmethod
-    def _read(cls, reader: CdrReader) -> Quaternion:
-        return cls(
-            x=reader.float64(),
-            y=reader.float64(),
-            z=reader.float64(),
-            w=reader.float64(),
-        )
 
 
 @dataclass
@@ -99,17 +80,13 @@ class Pose(Message):
     """geometry_msgs/msg/Pose."""
 
     __type_name__: ClassVar[str] = "geometry_msgs/msg/Pose"
+    __wire__: ClassVar[tuple[tuple[str, str], ...]] = (
+        ("position", "geometry_msgs/Point"),
+        ("orientation", "geometry_msgs/Quaternion"),
+    )
 
     position: Point = field(default_factory=Point)
     orientation: Quaternion = field(default_factory=Quaternion)
-
-    def _write(self, writer: CdrWriter) -> None:
-        self.position._write(writer)
-        self.orientation._write(writer)
-
-    @classmethod
-    def _read(cls, reader: CdrReader) -> Pose:
-        return cls(position=Point._read(reader), orientation=Quaternion._read(reader))
 
 
 @dataclass
@@ -117,6 +94,13 @@ class MapMetaData(Message):
     """nav_msgs/msg/MapMetaData."""
 
     __type_name__: ClassVar[str] = "nav_msgs/msg/MapMetaData"
+    __wire__: ClassVar[tuple[tuple[str, str], ...]] = (
+        ("map_load_time", "builtin_interfaces/Time"),
+        ("resolution", "float32"),
+        ("width", "uint32"),
+        ("height", "uint32"),
+        ("origin", "geometry_msgs/Pose"),
+    )
 
     map_load_time: Time = field(default_factory=Time)
     resolution: float = 0.0
@@ -124,40 +108,19 @@ class MapMetaData(Message):
     height: int = 0
     origin: Pose = field(default_factory=Pose)
 
-    def _write(self, writer: CdrWriter) -> None:
-        self.map_load_time._write(writer)
-        writer.float32(self.resolution)
-        writer.uint32(self.width)
-        writer.uint32(self.height)
-        self.origin._write(writer)
-
-    @classmethod
-    def _read(cls, reader: CdrReader) -> MapMetaData:
-        return cls(
-            map_load_time=Time._read(reader),
-            resolution=reader.float32(),
-            width=reader.uint32(),
-            height=reader.uint32(),
-            origin=Pose._read(reader),
-        )
-
 
 @dataclass
 class Header(Message):
     """std_msgs/msg/Header."""
 
     __type_name__: ClassVar[str] = "std_msgs/msg/Header"
+    __wire__: ClassVar[tuple[tuple[str, str], ...]] = (
+        ("stamp", "builtin_interfaces/Time"),
+        ("frame_id", "string"),
+    )
 
     stamp: Time = field(default_factory=Time)
     frame_id: str = ""
-
-    def _write(self, writer: CdrWriter) -> None:
-        self.stamp._write(writer)
-        writer.string(self.frame_id)
-
-    @classmethod
-    def _read(cls, reader: CdrReader) -> Header:
-        return cls(stamp=Time._read(reader), frame_id=reader.string())
 
 
 @dataclass
@@ -165,23 +128,15 @@ class OccupancyGrid(Message):
     """nav_msgs/msg/OccupancyGrid."""
 
     __type_name__: ClassVar[str] = "nav_msgs/msg/OccupancyGrid"
+    __wire__: ClassVar[tuple[tuple[str, str], ...]] = (
+        ("header", "std_msgs/Header"),
+        ("info", "nav_msgs/MapMetaData"),
+        ("data", "int8[]"),
+    )
 
     header: Header = field(default_factory=Header)
     info: MapMetaData = field(default_factory=MapMetaData)
     data: list[int] = field(default_factory=list)
-
-    def _write(self, writer: CdrWriter) -> None:
-        self.header._write(writer)
-        self.info._write(writer)
-        writer.primitive_sequence(self.data, "b")
-
-    @classmethod
-    def _read(cls, reader: CdrReader) -> OccupancyGrid:
-        return cls(
-            header=Header._read(reader),
-            info=MapMetaData._read(reader),
-            data=reader.primitive_sequence("b"),
-        )
 
 
 @dataclass
@@ -189,23 +144,15 @@ class CompressedImage(Message):
     """sensor_msgs/msg/CompressedImage."""
 
     __type_name__: ClassVar[str] = "sensor_msgs/msg/CompressedImage"
+    __wire__: ClassVar[tuple[tuple[str, str], ...]] = (
+        ("header", "std_msgs/Header"),
+        ("format", "string"),
+        ("data", "uint8[]"),
+    )
 
     header: Header = field(default_factory=Header)
     format: str = ""
     data: bytes = b""
-
-    def _write(self, writer: CdrWriter) -> None:
-        self.header._write(writer)
-        writer.string(self.format)
-        writer.byte_sequence(self.data)
-
-    @classmethod
-    def _read(cls, reader: CdrReader) -> CompressedImage:
-        return cls(
-            header=Header._read(reader),
-            format=reader.string(),
-            data=reader.byte_sequence(),
-        )
 
 
 @dataclass
@@ -222,26 +169,17 @@ class PointField(Message):
     FLOAT64: ClassVar[int] = 8
 
     __type_name__: ClassVar[str] = "sensor_msgs/msg/PointField"
+    __wire__: ClassVar[tuple[tuple[str, str], ...]] = (
+        ("name", "string"),
+        ("offset", "uint32"),
+        ("datatype", "uint8"),
+        ("count", "uint32"),
+    )
 
     name: str = ""
     offset: int = 0
     datatype: int = 0
     count: int = 0
-
-    def _write(self, writer: CdrWriter) -> None:
-        writer.string(self.name)
-        writer.uint32(self.offset)
-        writer.uint8(self.datatype)
-        writer.uint32(self.count)
-
-    @classmethod
-    def _read(cls, reader: CdrReader) -> PointField:
-        return cls(
-            name=reader.string(),
-            offset=reader.uint32(),
-            datatype=reader.uint8(),
-            count=reader.uint32(),
-        )
 
 
 @dataclass
@@ -249,6 +187,17 @@ class PointCloud2(Message):
     """sensor_msgs/msg/PointCloud2."""
 
     __type_name__: ClassVar[str] = "sensor_msgs/msg/PointCloud2"
+    __wire__: ClassVar[tuple[tuple[str, str], ...]] = (
+        ("header", "std_msgs/Header"),
+        ("height", "uint32"),
+        ("width", "uint32"),
+        ("fields", "sensor_msgs/PointField[]"),
+        ("is_bigendian", "bool"),
+        ("point_step", "uint32"),
+        ("row_step", "uint32"),
+        ("data", "uint8[]"),
+        ("is_dense", "bool"),
+    )
 
     header: Header = field(default_factory=Header)
     height: int = 0
@@ -259,31 +208,6 @@ class PointCloud2(Message):
     row_step: int = 0
     data: bytes = b""
     is_dense: bool = False
-
-    def _write(self, writer: CdrWriter) -> None:
-        self.header._write(writer)
-        writer.uint32(self.height)
-        writer.uint32(self.width)
-        writer.sequence(self.fields, CdrWriter.message)
-        writer.boolean(self.is_bigendian)
-        writer.uint32(self.point_step)
-        writer.uint32(self.row_step)
-        writer.byte_sequence(self.data)
-        writer.boolean(self.is_dense)
-
-    @classmethod
-    def _read(cls, reader: CdrReader) -> PointCloud2:
-        return cls(
-            header=Header._read(reader),
-            height=reader.uint32(),
-            width=reader.uint32(),
-            fields=reader.messages(PointField),
-            is_bigendian=reader.boolean(),
-            point_step=reader.uint32(),
-            row_step=reader.uint32(),
-            data=reader.byte_sequence(),
-            is_dense=reader.boolean(),
-        )
 
 
 GENERATED_TYPES: tuple[type[Message], ...] = (

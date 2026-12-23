@@ -91,18 +91,21 @@ filegroup/标签下的 `.msg` 文件（规则只消费文件内容）。
 ## Python 侧（pyrcllite 的 `_types.py`）
 
 同一生成器还发射 pyrcllite 的 Python 编解码（`--py-out <path>`，或库函数
-`generate_python(paths)`）：dataclass 与 C++ 头出自同一份解析结果（`MsgDef`），
-常量（如 `PointField.FLOAT32`）一并带出，线格式因此天然一致。C++ 头由构建
-自动重生成，Python 侧的文件随包提交，改了生成器的解析/发射逻辑后要重生成：
+`generate_python(paths)`）：与 C++ 头出自同一份解析结果（`MsgDef`，常量如
+`PointField.FLOAT32` 一并带出），但每个类型只是声明字段的 dataclass 加一条
+`__wire__`（`.msg` 各行原文），走线由 `pyrcllite/_cdr.py` 的 `_put`/`_get`
+统一完成——Python 侧没有独立的发射逻辑，新增字段形状只改 `_cdr.py`。C++ 头
+由构建自动重生成，Python 侧的文件随包提交，改了生成器的解析/发射逻辑后要重生成：
 
 ```bash
 bazelisk run //tests:py_types_update       # 重写 python/pyrcllite/_types.py
 bazelisk test //tests:py_types_up_to_date  # 校验提交的文件 == 生成结果
 ```
 
-源文件清单在 `//python/pyrcllite:types_sources`（所含类型的依赖闭包）；上游
-仓库未 pin 时先按上面三步加 `iface_git`。`--package` 可省略：缺省取文件所在
-`msg/`（或 `srv/`）的上一级目录名。
+源文件清单在 `//python/pyrcllite:types_sources`（所含类型的依赖闭包）；已 pin
+的仓库无需其它步骤（overlay 以 `*/msg/*.msg` 导出全部包），未 pin 的先做上面
+第 1、2 步（`iface_git` + 导出 `.msg` 的 overlay；第 3 步只有 C++ 需要）。
+`--package` 可省略：缺省取文件所在 `msg/`（或 `srv/`）的上一级目录名。
 
 ## 线协议注意
 

@@ -12,9 +12,11 @@ python/pyrcllite/          纯 Python 包（定位 3.12）
   _ffi.py                  FFI 库定位与加载（cache 单例）
   node.py                  Node 包装（句柄 + 专属 Executor + pub/sub + init_dds）
   qos.py                   QoS（depth / reliable / transient_local）
-  _cdr.py                  CDR 引擎（CdrWriter / CdrReader / Message 基类）
-  _types.py                生成的消息编解码：tools/msg_codegen.py 从上游 .msg
-                           生成，与 C++ rcllite_types 同源（随包提交，勿手改）
+  _cdr.py                  CDR 引擎（CdrWriter / CdrReader / Message 基类）；
+                           _put/_get 按 __wire__ 走线，线规则只在这里
+  _types.py                生成的消息声明：tools/msg_codegen.py 从上游 .msg 生成
+                           字段 + __wire__（.msg 各行原文），与 C++ rcllite_types
+                           同源（随包提交，勿手改）
   messages.py              消息类型的对外入口：重导出 _types.py + 早期手写编解码
   pubsub.py                Publisher / Subscription 薄包装 + 回调 trampoline
   graph.py                 GraphMonitor（快照 / digraph / save）
