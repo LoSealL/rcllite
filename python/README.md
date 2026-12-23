@@ -12,13 +12,15 @@ directed data-flow graph).
 ## Setup
 
 ```bash
-pip install apache-tvm-ffi          # FFI runtime (headers + libtvm_ffi)
-bazelisk build //src/ffi:rcllite_ffi  # the bindings shared library
+pip install apache-tvm-ffi            # FFI runtime (headers + libtvm_ffi)
+bazelisk build //src/ffi:bundle      # the bindings shared library
 ```
 
-The loader searches `$RCLLITE_FFI_LIB`, then `bazel-bin/src/ffi/` inside the
-repository, then the working directory (see `pyrcllite/_ffi.py`).  To install
-the pure-Python package for development:
+`//src/ffi:bundle` builds `//src/ffi:rcllite_ffi` and copies it into
+`python/pyrcllite/_native/` — gitignored, and the place platform wheels
+bundle it from.  The loader searches `$RCLLITE_FFI_LIB`, then that
+`_native/` directory next to the package, then the working directory (see
+`pyrcllite/_ffi.py`).  To install the pure-Python package for development:
 
 ```bash
 pip install -e .
@@ -207,6 +209,7 @@ only, there is no dlopen/plugin loading by design.
 ## Layout
 
 - `pyrcllite/_ffi.py` — locates and loads the FFI shared library.
+- `pyrcllite/_native/` — the built FFI library (`bazelisk build //src/ffi:bundle`; gitignored).
 - `pyrcllite/node.py` — the `Node` wrapper (create / spin / spin_once /
   cancel / destroy).
 - `pyrcllite/executor.py` — the `GraphExecutor` (topology file → all nodes

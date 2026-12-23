@@ -15,3 +15,30 @@ rcllite_cc_binary(
         "@tvm_ffi",
     ],
 )
+
+# Stages the built library for Python in python/pyrcllite/_native/, where
+# pyrcllite/_ffi.py loads it from and platform wheels bundle it.  The
+# destination is the source tree, so the copy is a side effect and the
+# declared output is only a stamp: the rule runs unsandboxed and uncached,
+# writing through the execroot's link to the workspace.  The copies are made
+# writable because Bazel's read-only outputs could not be overwritten by the
+# next build.
+genrule(
+    name = "bundle",
+    srcs = [
+        ":rcllite_ffi",
+        "//python/pyrcllite:_ffi.py",
+    ] + select({
+        "@platforms//os:windows": ["@tvm_ffi//:tvm_ffi.dll"],
+        "//conditions:default": [],
+    }),
+    outs = ["bundle.stamp"],
+    cmd = """
+    dest=$$(dirname $(location //python/pyrcllite:_ffi.py))/_native
+    mkdir -p "$$dest"
+    for lib in $(SRCS); do case "$$lib" in *.dll | *.so) cp -fL "$$lib" "$$dest/" ;; esac; done
+    chmod 644 "$$dest"/*
+    touch $@
+    """,
+    local = True,
+)

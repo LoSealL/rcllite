@@ -88,7 +88,7 @@ Windows 下 Bazel 自动探测 MSVC；Linux/macOS 使用 gcc/clang。各编译�
 ```bash
 pip install apache-tvm-ffi            # FFI 运行时（Bazel 构建也依赖它）
 pip install -e ".[graph,launch]"      # 可选：networkx 出图 / PyYAML 拓扑
-bazelisk build //src/ffi:rcllite_ffi  # 绑定共享库（bazel-bin/src/ffi/）
+bazelisk build //src/ffi:bundle       # 绑定共享库（拷入 python/pyrcllite/_native/）
 ```
 
 ```python

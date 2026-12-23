@@ -103,7 +103,7 @@ topology execution:
 ```bash
 pip install apache-tvm-ffi            # FFI runtime (also needed by the Bazel build)
 pip install -e ".[graph,launch]"      # optional: networkx graphs / PyYAML topology
-bazelisk build //src/ffi:rcllite_ffi  # binding shared library (bazel-bin/src/ffi/)
+bazelisk build //src/ffi:bundle       # binding shared library, staged in pyrcllite/_native/
 ```
 
 ```python

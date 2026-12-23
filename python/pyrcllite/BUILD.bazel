@@ -1,0 +1,5 @@
+# pyrcllite sources addressed by other packages: //src/ffi:bundle stages the
+# built FFI library in _native/ next to the loader.
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["_ffi.py"])
