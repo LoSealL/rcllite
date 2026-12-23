@@ -29,8 +29,11 @@ from .executor import GraphExecutor
 from .graph import GraphMonitor
 from .messages import (
     CameraInfo,
+    CompressedImage,
     Empty,
     Image,
+    PointCloud2,
+    PointField,
     PoseStamped,
     String,
     TransformStamped,
@@ -43,11 +46,14 @@ __version__ = "0.1.0"
 
 __all__ = [
     "CameraInfo",
+    "CompressedImage",
     "Empty",
     "GraphExecutor",
     "GraphMonitor",
     "Image",
     "Node",
+    "PointCloud2",
+    "PointField",
     "PoseStamped",
     "Publisher",
     "QoS",

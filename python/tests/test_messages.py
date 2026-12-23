@@ -10,16 +10,20 @@ LE, alignment relative to the payload start after the 4-byte header).
 # pylint: disable=missing-function-docstring
 
 import struct
+from dataclasses import fields
 
 import pytest
 
 from pyrcllite.messages import (
     WIRE_TYPES,
     CameraInfo,
+    CompressedImage,
     Empty,
     Header,
     Image,
     Point,
+    PointCloud2,
+    PointField,
     Pose,
     PoseStamped,
     Quaternion,
@@ -120,6 +124,76 @@ def test_camera_info_golden():
     )
 
 
+def test_compressed_image_golden():
+    msg = CompressedImage(
+        header=Header(stamp=Time(sec=1, nanosec=2), frame_id="cam"),
+        format="h264",
+        data=b"\x00\x00\x00\x01",
+    )
+    assert msg.serialize() == (
+        b"\x00\x01\x00\x00"
+        + struct.pack("<i", 1)  # sec
+        + _U32(2)  # nanosec
+        + _U32(4)  # frame_id "cam\0"
+        + b"cam\x00"
+        + _U32(5)  # format "h264\0"
+        + b"h264\x00"
+        + b"\x00" * 3  # pad 29 -> 32 for the data length prefix
+        + _U32(4)  # data length
+        + b"\x00\x00\x00\x01"
+    )
+
+
+def test_point_cloud2_golden():
+    msg = PointCloud2(
+        header=Header(frame_id=""),
+        height=1,
+        width=2,
+        fields=[
+            PointField(name="x", datatype=PointField.FLOAT32, count=1),
+            PointField(name="rgb", offset=16, datatype=PointField.FLOAT32, count=1),
+        ],
+        is_bigendian=True,
+        point_step=20,
+        row_step=40,
+        data=b"\x01\x02\x03\x04\x05\x06\x07",
+        is_dense=True,
+    )
+    payload = msg.serialize()
+    assert payload == (
+        b"\x00\x01\x00\x00"
+        + _U32(0)  # sec
+        + _U32(0)  # nanosec
+        + _U32(1)  # frame_id ""
+        + b"\x00"
+        + b"\x00" * 3  # pad 17 -> 20 for height
+        + _U32(1)  # height
+        + _U32(2)  # width
+        + _U32(2)  # fields length
+        + _U32(2)  # fields[0].name "x\0"
+        + b"x\x00"
+        + b"\x00" * 2  # pad 38 -> 40 for fields[0].offset
+        + _U32(0)  # offset
+        + b"\x07"  # datatype FLOAT32
+        + b"\x00" * 3  # pad 45 -> 48 for fields[0].count
+        + _U32(1)  # count
+        + _U32(4)  # fields[1].name "rgb\0"
+        + b"rgb\x00"
+        + _U32(16)  # offset
+        + b"\x07"  # datatype FLOAT32
+        + b"\x00" * 3  # pad 65 -> 68 for fields[1].count
+        + _U32(1)  # count
+        + b"\x01"  # is_bigendian
+        + b"\x00" * 3  # pad 73 -> 76 for point_step
+        + _U32(20)  # point_step
+        + _U32(40)  # row_step
+        + _U32(7)  # data length
+        + b"\x01\x02\x03\x04\x05\x06\x07"
+        + b"\x01"  # is_dense
+    )
+    assert len(payload) == 96
+
+
 def test_transform_stamped_golden():
     msg = TransformStamped(
         header=Header(frame_id="map"),
@@ -164,19 +238,64 @@ def test_roundtrips():
         child_frame_id="base",
         transform=Transform(rotation=Quaternion(w=0.9), translation=Vector3(z=0.5)),
     )
-    for msg in (Empty(), String(data="hello"), pose, image, camera, transform):
+    compressed = CompressedImage(
+        header=Header(frame_id="cam"), format="jpeg", data=bytes(range(256))
+    )
+    cloud = PointCloud2(
+        header=Header(stamp=Time(sec=4, nanosec=5), frame_id="lidar"),
+        width=3,
+        fields=[
+            PointField(name="intensity", offset=12, datatype=PointField.FLOAT32),
+            PointField(name="ring", offset=16, datatype=PointField.UINT16, count=2),
+        ],
+        point_step=20,
+        row_step=60,
+        data=bytes(180),
+        is_dense=True,
+    )
+    for msg in (
+        Empty(),
+        String(data="hello"),
+        pose,
+        image,
+        camera,
+        transform,
+        compressed,
+        cloud,
+    ):
         assert type(msg).from_cdr(msg.serialize()) == msg, type(msg).__name__
+
+
+def test_point_field_constants():
+    # the .msg constants ride along as class attributes
+    assert (PointField.INT8, PointField.UINT8) == (1, 2)
+    assert (PointField.INT16, PointField.UINT16) == (3, 4)
+    assert (PointField.INT32, PointField.UINT32) == (5, 6)
+    assert (PointField.FLOAT32, PointField.FLOAT64) == (7, 8)
+    assert [f.name for f in fields(PointField)] == [
+        "name",
+        "offset",
+        "datatype",
+        "count",
+    ]
 
 
 def test_wire_type_names():
     assert set(WIRE_TYPES) == {
+        "builtin_interfaces/msg/Time",
         "std_msgs/msg/Empty",
         "std_msgs/msg/String",
+        "std_msgs/msg/Header",
         "geometry_msgs/msg/PoseStamped",
         "geometry_msgs/msg/TransformStamped",
         "sensor_msgs/msg/Image",
         "sensor_msgs/msg/CameraInfo",
+        "sensor_msgs/msg/CompressedImage",
+        "sensor_msgs/msg/PointCloud2",
+        "sensor_msgs/msg/PointField",
     }
+    for name, cls in WIRE_TYPES.items():
+        assert cls.__type_name__ == name
 
 
 def test_malformed_payloads_raise():

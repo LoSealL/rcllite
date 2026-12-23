@@ -63,6 +63,9 @@ CycloneDDS 0.10.x。
   拓扑执行。构建：`bazelisk build //src/ffi:bundle`（编译 `//src/ffi:rcllite_ffi`
   并把产物拷到 `python/pyrcllite/_native/`，已 gitignore），Python 侧定位逻辑见
   `pyrcllite/_ffi.py`（`$RCLLITE_FFI_LIB` → `pyrcllite/_native/` → cwd）。
+  消息编解码：`_types.py` 由 `tools/msg_codegen.py` 从上游 `.msg` 生成（与
+  C++ `rcllite_types` 同一份定义；`bazelisk run //tests:py_types_update` 重新
+  生成，`//tests:py_types_up_to_date` 校验），`messages.py` 是早期手写编解码。
 - **GraphMonitor**（`src/rcllite/graph.hpp`）：被动观察全域节点——DDS 内建
   topic（端点真相）+ `ros_discovery_info`（节点命名）+ `rt/rosout`（日志环形
   缓冲）三路融合，输出 JSON 快照（nodes/topics/services/edges/endpoints/logs）。
@@ -88,6 +91,10 @@ CycloneDDS 0.10.x。
 bazelisk build //...           # 全部目标必须编译通过
 bazelisk test //tests/...      # 单元测试必须通过（mock ddsc，无网络，确定性）
 ```
+
+- `//tests:py_types_up_to_date`（含在 `//tests/...` 里）校验提交的
+  `python/pyrcllite/_types.py` 与生成结果一致；漂移时用
+  `bazelisk run //tests:py_types_update` 重新生成。
 
 - 单元测试通过 `tests/mock/mock_ddsc` 在链接级替换 CycloneDDS C API——新功能
   必须在这里覆盖（异步回调、超时、错误注入等），不要依赖真实网络测试。
@@ -123,7 +130,10 @@ bazelisk test //tests/...      # 单元测试必须通过（mock ddsc，无网�
   `msg/` 只放 `rcllite_msg_library` 目标声明（上游接口的编译现场，不搬进
   `src/`——源码与生成物分区是刻意约定）。
 - **仓库不提交任何 .msg 副本或生成头**——接口原文由 Bazel 从上游拉取、
-  构建时经 `tools/msg_codegen.py` 现场生成（hermetic Python 工具链）。
+  构建时经 `tools/msg_codegen.py` 现场生成（hermetic Python 工具链）。唯一的
+  例外是 pyrcllite 的 `python/pyrcllite/_types.py`：pip 包不经 Bazel 构建，
+  生成的 Python 编解码只能随包提交，故由 `//tests:py_types_up_to_date`
+  锁定它等于生成结果。
 - 测试文件放 `tests/`（单元测试 dep 用 `//src/rcllite:rcllite_under_test`
   链 mock ddsc），示例放 `examples/`（图/拓扑类示例在 `examples/graph/`）。
 - 回调统一在 `Executor::spin` 线程内派发，单 executor 内串行、无需加锁；
