@@ -108,10 +108,13 @@ with pyrcllite.GraphExecutor("topology.yaml") as e:  # 单进程拉起整个拓�
 
 - **Pub/sub**：`create_publisher` / `create_subscription` 配自带消息编解码
   （std_msgs Empty/String、geometry_msgs PoseStamped/TransformStamped、
-  sensor_msgs Image/CameraInfo）与 `QoS`（depth / reliable /
-  transient-local latch）；`init_dds(tcp_port, peers, domain_id)` 在首个节点
-  前固定全 TCP 拓扑。与 ROS 2 / rcllite C++ 节点双向互通；回调在 spin
-  线程派发，`publish` 可在任意线程调用。
+  sensor_msgs Image/CameraInfo/CompressedImage/PointCloud2、nav_msgs
+  OccupancyGrid/MapMetaData）与 `QoS`
+  （depth / reliable / transient-local latch）；`init_dds(tcp_port, peers,
+  domain_id)` 在首个节点前固定全 TCP 拓扑。新增的编解码由
+  `tools/msg_codegen.py` 从与 C++ `rcllite_types` 头相同的 `.msg` 生成。
+  与 ROS 2 / rcllite C++ 节点双向互通；回调在 spin 线程派发，`publish`
+  可在任意线程调用。
 - **GraphMonitor** / `python -m pyrcllite`：被动观察域上全部 rcllite / ROS 2
   节点（DDS 内建 topic + `ros_discovery_info` + `rt/rosout` 三路融合），输出
   有向数据流图（JSON / networkx GraphML）与节点日志。

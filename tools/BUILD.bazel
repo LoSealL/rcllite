@@ -1,5 +1,8 @@
 load("@rules_python//python:defs.bzl", "py_binary")
 
+# //tests:py_types_* load the generator as a plain file for the Python emission.
+exports_files(["msg_codegen.py"])
+
 # The .msg/.srv -> C++ generator, run by //bazel/rules:msg.bzl at build time
 # on the hermetic Python toolchain (no host python required).
 py_binary(

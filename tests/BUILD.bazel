@@ -1,3 +1,4 @@
+load("@rules_python//python:defs.bzl", "py_binary", "py_test")
 load("//:build_defs.bzl", "rcllite_cc_test")
 
 package(default_visibility = ["//visibility:private"])
@@ -124,12 +125,12 @@ rcllite_cc_test(
     name = "buffer_reuse_test",
     size = "large",
     srcs = ["buffer_reuse_test.cpp"],
-    tags = ["manual"],
     # Windows page-fault counters come from psapi (GetProcessMemoryInfo).
     linkopts = select({
         "@platforms//os:windows": ["psapi.lib"],
         "//conditions:default": [],
     }),
+    tags = ["manual"],
     deps = [
         "//msg:rcl_interfaces",
         "//src/rcllite",
@@ -161,4 +162,53 @@ rcllite_cc_test(
         "//src/rcllite",
         "@com_google_googletest//:gtest_main",
     ],
+)
+
+# --- pyrcllite generated types -----------------------------------------------
+
+# python/pyrcllite/_types.py is committed but generated: tools/msg_codegen.py
+# emits it from the pinned upstream .msg files, the source of the C++
+# rcllite_types headers too.  The test fails while the file differs from its
+# generation; the binary rewrites it (bazelisk run //tests:py_types_update).
+# The arguments are $(rlocationpaths) values: paths under the runfiles root.
+py_test(
+    name = "py_types_up_to_date",
+    size = "small",
+    srcs = [
+        "py_types.py",
+        "//tools:msg_codegen.py",
+    ],
+    args = [
+        "--expect",
+        "$(rlocationpaths //python/pyrcllite:_types.py)",
+        "--codegen",
+        "$(rlocationpaths //tools:msg_codegen.py)",
+        "--msgs",
+        "$(rlocationpaths //python/pyrcllite:types_sources)",
+    ],
+    data = [
+        "//python/pyrcllite:_types.py",
+        "//python/pyrcllite:types_sources",
+    ],
+    main = "py_types.py",
+    deps = ["@rules_python//python/runfiles"],
+)
+
+py_binary(
+    name = "py_types_update",
+    srcs = [
+        "py_types.py",
+        "//tools:msg_codegen.py",
+    ],
+    args = [
+        "--write",
+        "python/pyrcllite/_types.py",
+        "--codegen",
+        "$(rlocationpaths //tools:msg_codegen.py)",
+        "--msgs",
+        "$(rlocationpaths //python/pyrcllite:types_sources)",
+    ],
+    data = ["//python/pyrcllite:types_sources"],
+    main = "py_types.py",
+    deps = ["@rules_python//python/runfiles"],
 )

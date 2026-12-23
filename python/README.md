@@ -69,10 +69,25 @@ pub.publish(pyrcllite.String(data="out/map.ply"))
 ```
 
 Shipped types: `Empty`, `String`, `PoseStamped`, `TransformStamped`,
-`Image`, `CameraInfo` (plus their nested structs in `pyrcllite.messages`).
-Passing anything else raises `TypeError` up front — a wrong type name must
-fail loudly, never silently never-match on the wire.  Extend by adding a
-dataclass with `_write`/`_read` following the same CDR rules.
+`Image`, `CameraInfo`, `CompressedImage`, `PointCloud2`, `PointField`,
+`OccupancyGrid`, `MapMetaData` (plus their nested structs in
+`pyrcllite.messages`).  Passing anything
+else raises `TypeError` up front — a wrong type name must fail loudly,
+never silently never-match on the wire.
+
+`CompressedImage`, `PointCloud2`, `PointField`, `OccupancyGrid` and
+`MapMetaData` (with the `Time`, `Header`, `Point`, `Quaternion` and
+`Pose` they nest) come from `pyrcllite/_types.py`, which
+`tools/msg_codegen.py` generates from the same pinned upstream `.msg`
+files as the C++ `rcllite_types` headers: one definition, two languages.
+The generated classes only declare their fields plus a `__wire__` descriptor
+(the `.msg` lines verbatim); `_cdr.py` walks it, so the wire rules live in
+one place.  The file is committed because the pip package is built without
+Bazel; `bazelisk test //tests:py_types_up_to_date` fails while it differs
+from its sources.  To add a type, list its `.msg` (and those of the types
+it nests) under `//python/pyrcllite:types_sources` and run
+`bazelisk run //tests:py_types_update`.  The older codecs are still
+hand-written in `messages.py`, to the same CDR rules.
 
 - **QoS**: `QoS(depth, reliable, transient_local)`; `QoS.sensor_data()` /
   `QoS.latched()` presets.  Transient-local latches the **last** sample for
@@ -210,6 +225,10 @@ only, there is no dlopen/plugin loading by design.
 
 - `pyrcllite/_ffi.py` — locates and loads the FFI shared library.
 - `pyrcllite/_native/` — the built FFI library (`bazelisk build //src/ffi:bundle`; gitignored).
+- `pyrcllite/_cdr.py` — the CDR engine (`CdrWriter` / `CdrReader`, `Message`); the one place a declared field becomes bytes.
+- `pyrcllite/_types.py` — generated message declarations: fields plus a `__wire__` descriptor (`bazelisk run //tests:py_types_update`).
+- `pyrcllite/messages.py` — the message types pyrcllite ships: the generated
+  ones re-exported plus the hand-written codecs.
 - `pyrcllite/node.py` — the `Node` wrapper (create / spin / spin_once /
   cancel / destroy).
 - `pyrcllite/executor.py` — the `GraphExecutor` (topology file → all nodes

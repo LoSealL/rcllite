@@ -68,3 +68,14 @@ iface_git(
     commit = "e26ba1079886c5598614172db0b27526aa6af07d",  # humble
     remote = "https://github.com/ros2/rmw_dds_common.git",
 )
+
+# The stock message types pyrcllite ships codecs for: //tests:py_types_update
+# generates python/pyrcllite/_types.py from them with the same codegen as the
+# C++ headers.  That one module is committed (the pip package is not built by
+# Bazel); //tests:py_types_up_to_date keeps it equal to its generation.
+iface_git(
+    name = "common_interfaces",
+    build_file = "//bazel:common_interfaces.BUILD",
+    commit = "08434490d3e4abd37ccc5462cdde69b88853b5b8",  # humble
+    remote = "https://github.com/ros2/common_interfaces.git",
+)

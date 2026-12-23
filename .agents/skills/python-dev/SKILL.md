@@ -1,6 +1,6 @@
 ---
 name: python-dev
-description: rcllite 的 Python 侧开发：pyrcllite 绑定的构建、FFI 库加载机制、Node/GraphMonitor/GraphExecutor API、节点类注册表、新增 FFI 函数的流程、lint 三件套与 pytest。当需要开发/调试 Python 绑定、扩展 FFI 接口、排查 rcllite_ffi 库加载失败时使用。
+description: rcllite 的 Python 侧开发：pyrcllite 绑定的构建、FFI 库加载机制、Node/GraphMonitor/GraphExecutor API、节点类注册表、生成的消息编解码（_types.py）与漂移校验、新增 FFI 函数的流程、lint 三件套与 pytest。当需要开发/调试 Python 绑定、扩展 FFI 接口、给 pyrcllite 增删消息类型、排查 rcllite_ffi 库加载失败时使用。
 ---
 
 # Python 侧开发（pyrcllite）
@@ -12,7 +12,12 @@ python/pyrcllite/          纯 Python 包（定位 3.12）
   _ffi.py                  FFI 库定位与加载（cache 单例）
   node.py                  Node 包装（句柄 + 专属 Executor + pub/sub + init_dds）
   qos.py                   QoS（depth / reliable / transient_local）
-  messages.py              类型化 CDR 编解码（String/Empty/PoseStamped/…）
+  _cdr.py                  CDR 引擎（CdrWriter / CdrReader / Message 基类）；
+                           _put/_get 按 __wire__ 走线，线规则只在这里
+  _types.py                生成的消息声明：tools/msg_codegen.py 从上游 .msg 生成
+                           字段 + __wire__（.msg 各行原文），与 C++ rcllite_types
+                           同源（随包提交，勿手改）
+  messages.py              消息类型的对外入口：重导出 _types.py + 早期手写编解码
   pubsub.py                Publisher / Subscription 薄包装 + 回调 trampoline
   graph.py                 GraphMonitor（快照 / digraph / save）
   executor.py              GraphExecutor（拓扑 → 单进程拉起）+ registered_node_classes()
@@ -88,7 +93,20 @@ pub.publish(pyrcllite.String(data="out/map.ply"))
 ```
 
 自带编解码：Empty/String/PoseStamped/TransformStamped/Image/CameraInfo
-（`messages.py`，线格式与 C++ 逐字节一致，pytest golden 锁定）。非自带类型在
+（`messages.py` 手写）、CompressedImage/PointCloud2/PointField/
+OccupancyGrid/MapMetaData 及其嵌套的 Time/Header/Point/Quaternion/Pose
+（`_types.py` 生成）。线格式均与 C++ 逐字节一致，pytest golden
+锁定。**新增类型不要再手抄**：把该 `.msg`（连同它嵌套的类型）列进
+`//python/pyrcllite:types_sources`（上游仓库未 pin 的先在 `MODULE.bazel`
+加 `iface_git`），然后
+
+```bash
+bazelisk run //tests:py_types_update     # 重新生成 _types.py
+bazelisk test //tests:py_types_up_to_date  # 漂移校验（含在 //tests/... 里）
+```
+
+生成的类都是 `Message` 子类、自动进 `WIRE_TYPES`；要在包顶层可见就把它加进
+`messages.py` 的 `__all__` 与 `pyrcllite/__init__.py` 的重导出。非自带类型在
 create_* 即 TypeError（不静默失配）。回调在 spin 线程派发（FFI 已放 GIL），
 publish 任意线程可调；**返回的 Publisher/Subscription 必须保持引用**（GC 即
 销毁端点）。全量演示 `python/examples/pub_sub.py`（回环 + latch + TCP）。

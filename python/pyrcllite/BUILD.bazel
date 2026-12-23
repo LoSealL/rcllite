@@ -1,5 +1,27 @@
 # pyrcllite sources addressed by other packages: //src/ffi:bundle stages the
-# built FFI library in _native/ next to the loader.
+# built FFI library in _native/ next to the loader; //tests:py_types_* check
+# and rewrite the generated _types.py against types_sources.
 package(default_visibility = ["//visibility:public"])
 
-exports_files(["_ffi.py"])
+exports_files([
+    "_ffi.py",
+    "_types.py",
+])
+
+# The upstream .msg files _types.py is generated from (the dependency closure
+# of its codecs), pinned like the C++ rcllite_types sources.
+filegroup(
+    name = "types_sources",
+    srcs = [
+        "@common_interfaces//:geometry_msgs/msg/Point.msg",
+        "@common_interfaces//:geometry_msgs/msg/Pose.msg",
+        "@common_interfaces//:geometry_msgs/msg/Quaternion.msg",
+        "@common_interfaces//:nav_msgs/msg/MapMetaData.msg",
+        "@common_interfaces//:nav_msgs/msg/OccupancyGrid.msg",
+        "@common_interfaces//:sensor_msgs/msg/CompressedImage.msg",
+        "@common_interfaces//:sensor_msgs/msg/PointCloud2.msg",
+        "@common_interfaces//:sensor_msgs/msg/PointField.msg",
+        "@common_interfaces//:std_msgs/msg/Header.msg",
+        "@rcl_interfaces//:builtin_interfaces/msg/Time.msg",
+    ],
+)
