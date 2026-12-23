@@ -537,6 +537,23 @@ def _py_method(t: str) -> str:
     return {"bool": "boolean", "byte": "uint8", "char": "uint8"}.get(t, t)
 
 
+# struct format of each primitive: numeric sequences travel in one struct pass
+_PY_STRUCT = {
+    "byte": "B",
+    "char": "B",
+    "float32": "f",
+    "float64": "d",
+    "int8": "b",
+    "int16": "h",
+    "int32": "i",
+    "int64": "q",
+    "uint8": "B",
+    "uint16": "H",
+    "uint32": "I",
+    "uint64": "Q",
+}
+
+
 def _py_scalar(t: str) -> str:
     if t == "string":
         return "str"
@@ -629,6 +646,10 @@ def py_write(member: Member, indent: str) -> list[str]:
             return _py_call("writer.byte_sequence(", [f_], indent)
         if t == "float64":
             return _py_call("writer.double_sequence(", [f_], indent)
+        if t in _PY_STRUCT:
+            return _py_call(
+                "writer.primitive_sequence(", [f_, f'"{_PY_STRUCT[t]}"'], indent
+            )
         return _py_call("writer.sequence(", [f_, _py_element(member)], indent)
     if member.fixed_len is not None:
         if t == "float64":
@@ -647,8 +668,8 @@ def py_read(member: Member) -> str:
             return "reader.byte_sequence()"
         if t == "float64":
             return "reader.double_sequence()"
-        if t in PRIM:
-            return f"reader.sequence_of(CdrReader.{_py_method(t)})"
+        if t in _PY_STRUCT:
+            return f'reader.primitive_sequence("{_PY_STRUCT[t]}")'
         if t == "string":
             return "reader.sequence_of(CdrReader.string)"
         return f"reader.messages({split_pkg_type(t)[1]})"

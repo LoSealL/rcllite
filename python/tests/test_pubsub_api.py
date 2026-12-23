@@ -120,7 +120,7 @@ def test_create_subscription_defaults(fake_ffi):
 
 def test_wrong_message_type_fails_loudly(fake_ffi):
     node = pyrcllite.Node("n")
-    for bad in (str, "std_msgs/msg/String", messages.Point, None):
+    for bad in (str, "std_msgs/msg/String", messages.Vector3, None):
         bad_type = cast(Any, bad)
         with pytest.raises(TypeError):
             node.create_publisher(bad_type, "/t")
@@ -132,6 +132,7 @@ def test_generated_types_create_endpoints(fake_ffi):
     # the generated codecs carry the ROS type name the C++ side announces
     node = pyrcllite.Node("n")
     node.create_publisher(pyrcllite.PointCloud2, "/points", pyrcllite.QoS.latched())
+    node.create_publisher(pyrcllite.OccupancyGrid, "/bev/map", pyrcllite.QoS.latched())
     node.create_subscription(pyrcllite.CompressedImage, "/bitstream", lambda _m: None)
     node.create_subscription(pyrcllite.PointField, "/fields", lambda _m: None)
     node.create_subscription(messages.Header, "/header", lambda _m: None)
@@ -139,6 +140,7 @@ def test_generated_types_create_endpoints(fake_ffi):
     created = [c[2:4] for c in fake_ffi.calls if c[0] in ("pub_create", "sub_create")]
     assert created == [
         ("/points", "sensor_msgs/msg/PointCloud2"),
+        ("/bev/map", "nav_msgs/msg/OccupancyGrid"),
         ("/bitstream", "sensor_msgs/msg/CompressedImage"),
         ("/fields", "sensor_msgs/msg/PointField"),
         ("/header", "std_msgs/msg/Header"),

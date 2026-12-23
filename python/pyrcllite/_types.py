@@ -7,7 +7,12 @@ it differs from them.  The wire rules are those of ``_cdr.py``.
 
 Sources:
   builtin_interfaces/msg/Time.msg
+  geometry_msgs/msg/Point.msg
+  geometry_msgs/msg/Quaternion.msg
+  geometry_msgs/msg/Pose.msg
+  nav_msgs/msg/MapMetaData.msg
   std_msgs/msg/Header.msg
+  nav_msgs/msg/OccupancyGrid.msg
   sensor_msgs/msg/CompressedImage.msg
   sensor_msgs/msg/PointField.msg
   sensor_msgs/msg/PointCloud2.msg
@@ -43,6 +48,101 @@ class Time(Message):
 
 
 @dataclass
+class Point(Message):
+    """geometry_msgs/msg/Point."""
+
+    __type_name__: ClassVar[str] = "geometry_msgs/msg/Point"
+
+    x: float = 0.0
+    y: float = 0.0
+    z: float = 0.0
+
+    def _write(self, writer: CdrWriter) -> None:
+        writer.float64(self.x)
+        writer.float64(self.y)
+        writer.float64(self.z)
+
+    @classmethod
+    def _read(cls, reader: CdrReader) -> Point:
+        return cls(x=reader.float64(), y=reader.float64(), z=reader.float64())
+
+
+@dataclass
+class Quaternion(Message):
+    """geometry_msgs/msg/Quaternion."""
+
+    __type_name__: ClassVar[str] = "geometry_msgs/msg/Quaternion"
+
+    x: float = 0.0
+    y: float = 0.0
+    z: float = 0.0
+    w: float = 1.0
+
+    def _write(self, writer: CdrWriter) -> None:
+        writer.float64(self.x)
+        writer.float64(self.y)
+        writer.float64(self.z)
+        writer.float64(self.w)
+
+    @classmethod
+    def _read(cls, reader: CdrReader) -> Quaternion:
+        return cls(
+            x=reader.float64(),
+            y=reader.float64(),
+            z=reader.float64(),
+            w=reader.float64(),
+        )
+
+
+@dataclass
+class Pose(Message):
+    """geometry_msgs/msg/Pose."""
+
+    __type_name__: ClassVar[str] = "geometry_msgs/msg/Pose"
+
+    position: Point = field(default_factory=Point)
+    orientation: Quaternion = field(default_factory=Quaternion)
+
+    def _write(self, writer: CdrWriter) -> None:
+        self.position._write(writer)
+        self.orientation._write(writer)
+
+    @classmethod
+    def _read(cls, reader: CdrReader) -> Pose:
+        return cls(position=Point._read(reader), orientation=Quaternion._read(reader))
+
+
+@dataclass
+class MapMetaData(Message):
+    """nav_msgs/msg/MapMetaData."""
+
+    __type_name__: ClassVar[str] = "nav_msgs/msg/MapMetaData"
+
+    map_load_time: Time = field(default_factory=Time)
+    resolution: float = 0.0
+    width: int = 0
+    height: int = 0
+    origin: Pose = field(default_factory=Pose)
+
+    def _write(self, writer: CdrWriter) -> None:
+        self.map_load_time._write(writer)
+        writer.float32(self.resolution)
+        writer.uint32(self.width)
+        writer.uint32(self.height)
+        self.origin._write(writer)
+
+    @classmethod
+    def _read(cls, reader: CdrReader) -> MapMetaData:
+        return cls(
+            map_load_time=Time._read(reader),
+            resolution=reader.float32(),
+            width=reader.uint32(),
+            height=reader.uint32(),
+            origin=Pose._read(reader),
+        )
+
+
+@dataclass
 class Header(Message):
     """std_msgs/msg/Header."""
 
@@ -58,6 +158,30 @@ class Header(Message):
     @classmethod
     def _read(cls, reader: CdrReader) -> Header:
         return cls(stamp=Time._read(reader), frame_id=reader.string())
+
+
+@dataclass
+class OccupancyGrid(Message):
+    """nav_msgs/msg/OccupancyGrid."""
+
+    __type_name__: ClassVar[str] = "nav_msgs/msg/OccupancyGrid"
+
+    header: Header = field(default_factory=Header)
+    info: MapMetaData = field(default_factory=MapMetaData)
+    data: list[int] = field(default_factory=list)
+
+    def _write(self, writer: CdrWriter) -> None:
+        self.header._write(writer)
+        self.info._write(writer)
+        writer.primitive_sequence(self.data, "b")
+
+    @classmethod
+    def _read(cls, reader: CdrReader) -> OccupancyGrid:
+        return cls(
+            header=Header._read(reader),
+            info=MapMetaData._read(reader),
+            data=reader.primitive_sequence("b"),
+        )
 
 
 @dataclass
@@ -164,7 +288,12 @@ class PointCloud2(Message):
 
 GENERATED_TYPES: tuple[type[Message], ...] = (
     Time,
+    Point,
+    Quaternion,
+    Pose,
+    MapMetaData,
     Header,
+    OccupancyGrid,
     CompressedImage,
     PointField,
     PointCloud2,

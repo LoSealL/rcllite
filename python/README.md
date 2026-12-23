@@ -69,13 +69,15 @@ pub.publish(pyrcllite.String(data="out/map.ply"))
 ```
 
 Shipped types: `Empty`, `String`, `PoseStamped`, `TransformStamped`,
-`Image`, `CameraInfo`, `CompressedImage`, `PointCloud2`, `PointField`
-(plus their nested structs in `pyrcllite.messages`).  Passing anything
+`Image`, `CameraInfo`, `CompressedImage`, `PointCloud2`, `PointField`,
+`OccupancyGrid`, `MapMetaData` (plus their nested structs in
+`pyrcllite.messages`).  Passing anything
 else raises `TypeError` up front — a wrong type name must fail loudly,
 never silently never-match on the wire.
 
-`CompressedImage`, `PointCloud2` and `PointField` (with the `Time` and
-`Header` they nest) come from `pyrcllite/_types.py`, which
+`CompressedImage`, `PointCloud2`, `PointField`, `OccupancyGrid` and
+`MapMetaData` (with the `Time`, `Header`, `Point`, `Quaternion` and
+`Pose` they nest) come from `pyrcllite/_types.py`, which
 `tools/msg_codegen.py` generates from the same pinned upstream `.msg`
 files as the C++ `rcllite_types` headers: one definition, two languages.
 The file is committed because the pip package is built without Bazel;

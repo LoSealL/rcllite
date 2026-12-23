@@ -19,8 +19,13 @@ from ._types import (
     GENERATED_TYPES,
     CompressedImage,
     Header,
+    MapMetaData,
+    OccupancyGrid,
+    Point,
     PointCloud2,
     PointField,
+    Pose,
+    Quaternion,
     Time,
 )
 
@@ -31,7 +36,9 @@ __all__ = [
     "Empty",
     "Header",
     "Image",
+    "MapMetaData",
     "Message",
+    "OccupancyGrid",
     "Point",
     "PointCloud2",
     "PointField",
@@ -90,21 +97,6 @@ class String(Message):
 
 
 @dataclass
-class Point:
-    x: float = 0.0
-    y: float = 0.0
-    z: float = 0.0
-
-    def _write(self, writer: CdrWriter) -> None:
-        for v in (self.x, self.y, self.z):
-            writer.float64(v)
-
-    @classmethod
-    def _read(cls, reader: CdrReader) -> Point:
-        return cls(x=reader.float64(), y=reader.float64(), z=reader.float64())
-
-
-@dataclass
 class Vector3:
     x: float = 0.0
     y: float = 0.0
@@ -117,41 +109,6 @@ class Vector3:
     @classmethod
     def _read(cls, reader: CdrReader) -> Vector3:
         return cls(x=reader.float64(), y=reader.float64(), z=reader.float64())
-
-
-@dataclass
-class Quaternion:
-    x: float = 0.0
-    y: float = 0.0
-    z: float = 0.0
-    w: float = 1.0
-
-    def _write(self, writer: CdrWriter) -> None:
-        for v in (self.x, self.y, self.z, self.w):
-            writer.float64(v)
-
-    @classmethod
-    def _read(cls, reader: CdrReader) -> Quaternion:
-        return cls(
-            x=reader.float64(),
-            y=reader.float64(),
-            z=reader.float64(),
-            w=reader.float64(),
-        )
-
-
-@dataclass
-class Pose:
-    position: Point = field(default_factory=Point)
-    orientation: Quaternion = field(default_factory=Quaternion)
-
-    def _write(self, writer: CdrWriter) -> None:
-        self.position._write(writer)
-        self.orientation._write(writer)
-
-    @classmethod
-    def _read(cls, reader: CdrReader) -> Pose:
-        return cls(position=Point._read(reader), orientation=Quaternion._read(reader))
 
 
 @dataclass

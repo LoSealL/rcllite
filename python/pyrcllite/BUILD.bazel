@@ -13,6 +13,11 @@ exports_files([
 filegroup(
     name = "types_sources",
     srcs = [
+        "@common_interfaces//:geometry_msgs/msg/Point.msg",
+        "@common_interfaces//:geometry_msgs/msg/Pose.msg",
+        "@common_interfaces//:geometry_msgs/msg/Quaternion.msg",
+        "@common_interfaces//:nav_msgs/msg/MapMetaData.msg",
+        "@common_interfaces//:nav_msgs/msg/OccupancyGrid.msg",
         "@common_interfaces//:sensor_msgs/msg/CompressedImage.msg",
         "@common_interfaces//:sensor_msgs/msg/PointCloud2.msg",
         "@common_interfaces//:sensor_msgs/msg/PointField.msg",

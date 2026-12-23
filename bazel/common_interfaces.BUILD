@@ -8,6 +8,8 @@ package(default_visibility = ["//visibility:public"])
 exports_files(
     glob([
         "std_msgs/msg/*.msg",
+        "geometry_msgs/msg/*.msg",
+        "nav_msgs/msg/*.msg",
         "sensor_msgs/msg/*.msg",
     ]),
 )

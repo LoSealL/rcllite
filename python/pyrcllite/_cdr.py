@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import struct
 from collections.abc import Callable, Sequence
-from typing import ClassVar, TypeVar, cast
+from typing import ClassVar, Literal, TypeVar, cast, overload
 
 _T = TypeVar("_T", bound="Message")
 
@@ -101,6 +101,14 @@ class CdrWriter:
         if values:
             self._pad(8)
             self.buf += struct.pack(f"<{len(values)}d", *values)
+
+    def primitive_sequence(self, values: Sequence[int | float], code: str) -> None:
+        """A numeric sequence in one struct pass; ``code`` is its struct format."""
+        self._pad(4)
+        self.uint32(len(values))
+        if values:
+            self._pad(struct.calcsize(code))
+            self.buf += struct.pack(f"<{len(values)}{code}", *values)
 
     def message(self, value: Message) -> None:
         # the codec protocol is private to the message classes by design
@@ -199,8 +207,9 @@ class CdrReader:
         return self._take(length)
 
     def double_sequence(self) -> list[float]:
-        self._pad(4)
-        count = self.uint32()
+        count = self.sequence_len()
+        if not count:
+            return []
         self._pad(8)
         return list(struct.unpack(f"<{count}d", self._take(count * 8)))
 
@@ -211,6 +220,23 @@ class CdrReader:
     def sequence_len(self) -> int:
         self._pad(4)
         return self.uint32()
+
+    @overload
+    def primitive_sequence(
+        self, code: Literal["b", "B", "h", "H", "i", "I", "q", "Q"]
+    ) -> list[int]: ...
+
+    @overload
+    def primitive_sequence(self, code: Literal["f", "d"]) -> list[float]: ...
+
+    def primitive_sequence(self, code: str) -> list[int] | list[float]:
+        """The numeric sequence written by ``CdrWriter.primitive_sequence``."""
+        size = struct.calcsize(code)
+        count = self.sequence_len()
+        if not count:
+            return []  # an empty sequence aligns nothing, so consumes no padding
+        self._pad(size)
+        return list(struct.unpack(f"<{count}{code}", self._take(count * size)))
 
     def array[T](self, count: int, read_elem: Callable[[CdrReader], T]) -> list[T]:
         return [read_elem(self) for _ in range(count)]

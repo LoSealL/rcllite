@@ -91,8 +91,9 @@ pub.publish(pyrcllite.String(data="out/map.ply"))
 ```
 
 自带编解码：Empty/String/PoseStamped/TransformStamped/Image/CameraInfo
-（`messages.py` 手写）、CompressedImage/PointCloud2/PointField 及其嵌套的
-Time/Header（`_types.py` 生成）。线格式均与 C++ 逐字节一致，pytest golden
+（`messages.py` 手写）、CompressedImage/PointCloud2/PointField/
+OccupancyGrid/MapMetaData 及其嵌套的 Time/Header/Point/Quaternion/Pose
+（`_types.py` 生成）。线格式均与 C++ 逐字节一致，pytest golden
 锁定。**新增类型不要再手抄**：把该 `.msg`（连同它嵌套的类型）列进
 `//python/pyrcllite:types_sources`（上游仓库未 pin 的先在 `MODULE.bazel`
 加 `iface_git`），然后

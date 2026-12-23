@@ -21,6 +21,8 @@ from pyrcllite.messages import (
     Empty,
     Header,
     Image,
+    MapMetaData,
+    OccupancyGrid,
     Point,
     PointCloud2,
     PointField,
@@ -194,6 +196,51 @@ def test_point_cloud2_golden():
     assert len(payload) == 96
 
 
+def test_map_meta_data_golden():
+    msg = MapMetaData(
+        map_load_time=Time(sec=1, nanosec=2),
+        resolution=0.05,
+        width=4,
+        height=2,
+        origin=Pose(position=Point(x=1.0), orientation=Quaternion(w=1.0)),
+    )
+    assert msg.serialize() == (
+        b"\x00\x01\x00\x00"
+        + struct.pack("<i", 1)  # map_load_time.sec
+        + _U32(2)  # map_load_time.nanosec
+        + struct.pack("<f", 0.05)  # resolution
+        + _U32(4)  # width
+        + _U32(2)  # height
+        + b"\x00" * 4  # pad 24 -> 28 for origin.position.x
+        + struct.pack("<7d", 1.0, 0, 0, 0, 0, 0, 1.0)  # origin: position, quaternion
+    )
+
+
+def test_occupancy_grid_golden():
+    msg = OccupancyGrid(
+        header=Header(frame_id="ma"),
+        info=MapMetaData(resolution=0.1, width=3, height=1),
+        data=[0, 100, -1],
+    )
+    assert msg.serialize() == (
+        b"\x00\x01\x00\x00"
+        + _U32(0)  # sec
+        + _U32(0)  # nanosec
+        + _U32(3)  # frame_id "ma\0"
+        + b"ma\x00"
+        + b"\x00"  # pad 19 -> 20 for info.map_load_time.sec
+        + _U32(0)  # map_load_time.sec
+        + _U32(0)  # map_load_time.nanosec
+        + struct.pack("<f", 0.1)  # resolution
+        + _U32(3)  # width
+        + _U32(1)  # height
+        + b"\x00" * 4  # pad 40 -> 44 for info.origin.position.x
+        + struct.pack("<7d", 0, 0, 0, 0, 0, 0, 1.0)  # origin
+        + _U32(3)  # data length
+        + b"\x00\x64\xff"  # free, occupied, unknown (int8, two's complement)
+    )
+
+
 def test_transform_stamped_golden():
     msg = TransformStamped(
         header=Header(frame_id="map"),
@@ -253,8 +300,20 @@ def test_roundtrips():
         data=bytes(180),
         is_dense=True,
     )
+    grid = OccupancyGrid(
+        header=Header(stamp=Time(sec=9, nanosec=8), frame_id="bev"),
+        info=MapMetaData(
+            # float32 on the wire: only exactly representable values echo back
+            resolution=0.25,
+            width=5,
+            height=4,
+            origin=Pose(position=Point(y=-0.5)),
+        ),
+        data=[-1, 0, 100] * 7,
+    )
     for msg in (
         Empty(),
+        OccupancyGrid(),
         String(data="hello"),
         pose,
         image,
@@ -262,6 +321,7 @@ def test_roundtrips():
         transform,
         compressed,
         cloud,
+        grid,
     ):
         assert type(msg).from_cdr(msg.serialize()) == msg, type(msg).__name__
 
@@ -286,7 +346,12 @@ def test_wire_type_names():
         "std_msgs/msg/Empty",
         "std_msgs/msg/String",
         "std_msgs/msg/Header",
+        "geometry_msgs/msg/Point",
+        "geometry_msgs/msg/Pose",
         "geometry_msgs/msg/PoseStamped",
+        "geometry_msgs/msg/Quaternion",
+        "nav_msgs/msg/MapMetaData",
+        "nav_msgs/msg/OccupancyGrid",
         "geometry_msgs/msg/TransformStamped",
         "sensor_msgs/msg/Image",
         "sensor_msgs/msg/CameraInfo",
