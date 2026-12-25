@@ -44,7 +44,7 @@ from .node import Node, init_dds
 from .pubsub import Publisher, Subscription
 from .qos import QoS
 
-__version__ = "0.1.0"
+__version__ = "1.0.0"
 
 __all__ = [
     "CameraInfo",

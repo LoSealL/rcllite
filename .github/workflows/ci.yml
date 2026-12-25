@@ -33,11 +33,11 @@ jobs:
         run: sudo pip3 install --break-system-packages apache-tvm-ffi==0.1.12
       - name: Build
         run: bazelisk build //...
-      # //src/ffi:bundle ran as part of //... above: prove the copy it staged
-      # in python/pyrcllite/_native/ is the one Python loads (no
-      # RCLLITE_FFI_LIB, cwd away from the checkout so the cwd fallback cannot
-      # mask a missing copy), then run the pytest suite.
-      - name: Python FFI smoke (pyrcllite/_native staged by //src/ffi:bundle)
+      # //src/ffi:rcllite_ffi (the bundle alias) ran as part of //... above:
+      # prove the copy it staged in python/pyrcllite/_native/ is the one
+      # Python loads (no RCLLITE_FFI_LIB, cwd away from the checkout so the
+      # cwd fallback cannot mask a missing copy), then run the pytest suite.
+      - name: Python FFI smoke (pyrcllite/_native staged by //src/ffi:rcllite_ffi)
         run: |
           pip3 install --break-system-packages --user -e . pytest
           (cd /tmp && python3 -c "import pyrcllite; pyrcllite._ffi.ffi()")

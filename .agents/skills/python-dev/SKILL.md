@@ -23,8 +23,9 @@ python/pyrcllite/          纯 Python 包（定位 3.12）
   executor.py              GraphExecutor（拓扑 → 单进程拉起）+ registered_node_classes()
   __main__.py              独立抓图 CLI：python -m pyrcllite
 src/ffi/rcllite_ffi.cpp    C++ 胶水（TVM FFI，TVM_FFI_DLL_EXPORT_TYPED_FUNC）
-                           //src/ffi:rcllite_ffi 编译为共享库（linkshared），
-                           //src/ffi:bundle 把产物拷到 python/pyrcllite/_native/
+                           //src/ffi:rcllite_ffi_lib 编译为共享库（linkshared），
+                           //src/ffi:rcllite_ffi（别名 bundle）落盘为规范文件名
+                           并拷到 python/pyrcllite/_native/
 apache-tvm-ffi (pip)       FFI 运行时（复用 vila 的机制；Bazel 侧经
                            vila 的 tvm_ffi_extension 从 pip 包发现头与 libtvm_ffi）
 ```
@@ -57,9 +58,10 @@ pip install -e ".[test,graph,launch]"  # graph=networkx（GraphML/GEXF/DOT），
 不探测 bazel-bin / bazel-out 等编译输出目录——那是开发环境布局，客户环境
 里只有 wheel 内置的 `_native/`。Windows 下加载前会把库所在目录注册为 DLL
 搜索目录，以便解析同级运行时 DLL（tvm_ffi）。加载失败的报错会列出全部尝试
-路径——排查时先确认 `bazelisk build //src/ffi:bundle` 是否成功、再看路径
-列表。genrule 的声明输出只是 bazel-out 里的 `bundle.stamp`：手动删掉
-`_native/` 后 Bazel 仍报 up-to-date，需删该 stamp 再 build 才会重拷。
+路径——排查时先确认 `bazelisk build //src/ffi:rcllite_ffi` 是否成功、再看路径
+列表。genrule 的声明输出是 bazel-out 里的 `rcllite_ffi.dll` /
+`librcllite_ffi.so`（拷入 `_native/` 是动作副产物）：手动删掉 `_native/`
+后 Bazel 仍报 up-to-date，需删该输出再 build 才会重拷。
 
 ## 四块能力
 

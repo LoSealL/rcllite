@@ -60,8 +60,9 @@ CycloneDDS 0.10.x。
 
 - **Python 绑定 pyrcllite**（`python/pyrcllite/` + `src/ffi/rcllite_ffi.cpp`）：
   基于 TVM FFI（vila 同款机制）的薄封装；覆盖节点初始化/执行、运行图嗅探、
-  拓扑执行。构建：`bazelisk build //src/ffi:bundle`（编译 `//src/ffi:rcllite_ffi`
-  并把产物拷到 `python/pyrcllite/_native/`，已 gitignore），Python 侧定位逻辑见
+  拓扑执行。构建：`bazelisk build //src/ffi:rcllite_ffi`（别名 `bundle`；编译
+  `//src/ffi:rcllite_ffi_lib` 并把产物拷到 `python/pyrcllite/_native/`，
+  已 gitignore），Python 侧定位逻辑见
   `pyrcllite/_ffi.py`（`$RCLLITE_FFI_LIB` → `pyrcllite/_native/` → cwd）。
   消息编解码：`_types.py` 由 `tools/msg_codegen.py` 从上游 `.msg` 生成（与
   C++ `rcllite_types` 同一份定义；`bazelisk run //tests:py_types_update` 重新
@@ -124,8 +125,8 @@ bazelisk test //tests/...      # 单元测试必须通过（mock ddsc，无网�
 ### 仓库约定
 
 - 头文件与实现同目录于 `src/rcllite/`，include 路径从 `rcllite/` 起
-  （`strip_include_prefix = "/src"`）；FFI 胶水在 `src/ffi/`（产物
-  `//src/ffi:rcllite_ffi`，`linkshared`）。
+  （`strip_include_prefix = "/src"`）；FFI 胶水在 `src/ffi/`（`linkshared`
+  目标 `//src/ffi:rcllite_ffi_lib`，落盘/staging 目标 `//src/ffi:rcllite_ffi`）。
 - 生成的消息头 include 为 `rcllite_types/<package>/<snake_case_name>.hpp`；
   `msg/` 只放 `rcllite_msg_library` 目标声明（上游接口的编译现场，不搬进
   `src/`——源码与生成物分区是刻意约定）。

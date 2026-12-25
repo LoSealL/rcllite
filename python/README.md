@@ -16,9 +16,10 @@ pip install apache-tvm-ffi            # FFI runtime (headers + libtvm_ffi)
 bazelisk build //src/ffi:bundle      # the bindings shared library
 ```
 
-`//src/ffi:bundle` builds `//src/ffi:rcllite_ffi` and copies it into
-`python/pyrcllite/_native/` — gitignored, and the place platform wheels
-bundle it from.  The loader searches `$RCLLITE_FFI_LIB`, then that
+`//src/ffi:rcllite_ffi` (also available as the `bundle` alias) builds
+`//src/ffi:rcllite_ffi_lib` and copies it under its canonical name
+(`rcllite_ffi.dll` / `librcllite_ffi.so`) into `python/pyrcllite/_native/` —
+gitignored, and the place platform wheels bundle it from.  The loader searches `$RCLLITE_FFI_LIB`, then that
 `_native/` directory next to the package, then the working directory (see
 `pyrcllite/_ffi.py`).  To install the pure-Python package for development:
 
