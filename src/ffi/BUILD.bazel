@@ -7,7 +7,7 @@ load("//:build_defs.bzl", "rcllite_cc_binary")
 package(default_visibility = ["//visibility:public"])
 
 rcllite_cc_binary(
-    name = "rcllite_ffi",
+    name = "rcllite_ffi_lib",
     srcs = ["rcllite_ffi.cpp"],
     linkshared = True,
     deps = [
@@ -17,28 +17,68 @@ rcllite_cc_binary(
 )
 
 # Stages the built library for Python in python/pyrcllite/_native/, where
-# pyrcllite/_ffi.py loads it from and platform wheels bundle it.  The
-# destination is the source tree, so the copy is a side effect and the
-# declared output is only a stamp: the rule runs unsandboxed and uncached,
-# writing through the execroot's link to the workspace.  The copies are made
-# writable because Bazel's read-only outputs could not be overwritten by the
-# next build.
+# pyrcllite/_ffi.py loads it from and platform wheels bundle it.  The copy
+# is part of the requested target's own action, so `bazel build
+# ...:rcllite_ffi` (or the `bundle` alias) stages without `bazel run`; the
+# canonical output name is preserved for the release scripts.  The copies
+# are made writable because Bazel's outputs are read-only.
+_BUNDLE_CMD = """
+set -e
+cp -f $(location :rcllite_ffi_lib) $@
+dest=$$(dirname $(location //python/pyrcllite:_ffi.py))/_native
+mkdir -p "$$dest"
+cp -f $@ "$$dest/$$(basename $@)"
+for lib in $(SRCS); do
+  case "$$lib" in
+    *.dll | *.so)
+      base=$$(basename "$$lib")
+      case "$$base" in
+        *rcllite_ffi_lib.*) ;;
+        *) cp -fL "$$lib" "$$dest/$$base" ;;
+      esac
+      ;;
+  esac
+done
+chmod 644 "$$dest"/*
+"""
+
 genrule(
-    name = "bundle",
+    name = "rcllite_ffi_windows",
     srcs = [
-        ":rcllite_ffi",
+        ":rcllite_ffi_lib",
         "//python/pyrcllite:_ffi.py",
-    ] + select({
-        "@platforms//os:windows": ["@tvm_ffi//:tvm_ffi.dll"],
+        "@tvm_ffi//:tvm_ffi.dll",
+    ],
+    outs = ["rcllite_ffi.dll"],
+    cmd = _BUNDLE_CMD,
+    local = True,
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
+genrule(
+    name = "rcllite_ffi_unix",
+    srcs = [
+        ":rcllite_ffi_lib",
+        "//python/pyrcllite:_ffi.py",
+    ],
+    outs = ["librcllite_ffi.so"],
+    cmd = _BUNDLE_CMD,
+    local = True,
+    target_compatible_with = select({
+        "@platforms//os:windows": ["@platforms//:incompatible"],
         "//conditions:default": [],
     }),
-    outs = ["bundle.stamp"],
-    cmd = """
-    dest=$$(dirname $(location //python/pyrcllite:_ffi.py))/_native
-    mkdir -p "$$dest"
-    for lib in $(SRCS); do case "$$lib" in *.dll | *.so) cp -fL "$$lib" "$$dest/" ;; esac; done
-    chmod 644 "$$dest"/*
-    touch $@
-    """,
-    local = True,
+)
+
+filegroup(
+    name = "rcllite_ffi",
+    srcs = select({
+        "@platforms//os:windows": [":rcllite_ffi_windows"],
+        "//conditions:default": [":rcllite_ffi_unix"],
+    }),
+)
+
+alias(
+    name = "bundle",
+    actual = ":rcllite_ffi",
 )
