@@ -152,6 +152,14 @@ std::thread spinner([&executor]() { executor.spin(); });
   不要在 executor 回调里调用（除非有意卡住 spin 线程）。
 - 回调（订阅、服务、参数服务）：统一在 `Executor::spin` 线程内派发；
   **单 executor 内回调串行，无需加锁**。
+- 回调里 `publish` / `async_send_request` **不在 spin 线程写**：载荷拷贝进
+  executor 缓冲池后排入每 Executor 一个的 FIFO 写线程，入队即返回 true、
+  不阻塞 spin 线程（回调不会与只有 spin 线程能排空的有界 reader 互等）；
+  入队后的失败/超时只在写线程打日志（回调拿不到），QoS wait 背压作用在
+  写线程上。
+- 服务应答走 `write_direct`，仍在 spin 线程同步写。
+- `~Executor` 不派发回调：只丢弃 reader 收到的样本，直到挂起写排空后 join
+  写线程（挂起写会被写完，不是丢弃；但 teardown 会等到写线程空闲）。
 - 订阅回调：`const T&` 的引用只在回调期间有效，要留存就拷贝，或改用
   `std::shared_ptr<const T>` 回调（留存只加引用计数）。`const T&` 回调的样本
   反序列化进订阅复用的 scratch，手写消息类型的 `deserialize` 必须给每个字段

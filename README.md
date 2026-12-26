@@ -262,6 +262,24 @@ default values). `wstring` is not supported yet.
 - Callbacks (subscriptions, services, parameter services) are dispatched on
   the `Executor::spin` thread; within a single executor callbacks are
   naturally serialized — no locking needed.
+- Writes issued from inside a callback (a `publish` or an `async_send_request`
+  in a subscription/service callback) are not written on the spin thread: the
+  serialized payload is copied into a buffer pooled by that executor and queued
+  to the executor's own FIFO writer thread (one per `Executor`, started on the
+  first queued write).  `publish` returns `true` as soon as the sample is
+  queued and never blocks the spin thread — which is what keeps a callback from
+  deadlocking against a full `refuse_when_full()` reader that only the spin
+  thread can drain.  Consequences: a queued write that later fails or times out
+  under a QoS wait policy is only logged on the writer thread (the callback
+  cannot observe it), that backpressure now paces the writer thread instead of
+  the callback, and queue order is preserved per executor while writes from
+  other threads may interleave.  Service replies bypass the queue and are
+  written directly on the spin thread.
+- Executor teardown runs no callbacks: `~Executor` keeps discarding incoming
+  samples on the attached readers until the queued writes have drained, then
+  stops and joins the writer thread — queued writes are flushed rather than
+  dropped, but teardown blocks until the writer goes idle and samples received
+  meanwhile never reach their callbacks.
 - A subscription callback takes either `const T&`, valid for the duration of
   the call only (the sample is deserialized into a scratch message the
   subscription reuses for every sample, so `deserialize` has to assign every
@@ -273,7 +291,9 @@ default values). `wstring` is not supported yet.
   only removes the allocation and first-touch page faults of a fresh buffer
   per sample: `publish` serializes into a buffer kept per publishing thread
   (released after the write above 128 MiB), and sample payloads are recycled
-  through a process-wide pool with a 256 MiB idle budget.
+  through a process-wide pool with a 256 MiB idle budget.  A callback write
+  queued to the writer thread adds one payload copy, taken from a per-executor
+  pool of at most 8 buffers (each at most 16 MiB retained).
 - Synchronous `Client::call` requires the executor to spin in another thread.
 
 ## QoS subset
