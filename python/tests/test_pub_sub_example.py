@@ -1,0 +1,170 @@
+# Copyright 2026 rcllite contributors
+# Licensed under the Apache License, Version 2.0
+"""python/examples/pub_sub.py flag behavior against a stub pyrcllite (no DLL / DDS).
+
+The example is loaded from the repository with importlib and driven with a
+stub ``pyrcllite`` in ``sys.modules``, so nothing here touches the FFI
+library, DDS or the network: every node, endpoint and publish the demo
+performs is recorded and asserted on.
+"""
+
+import importlib.util
+import sys
+import time
+import types
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+# Test names state the scenario; fixtures arrive as pytest-injected arguments.
+# pylint: disable=missing-function-docstring,redefined-outer-name,unused-argument
+
+_EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "pub_sub.py"
+
+
+@dataclass
+class FakeString:
+    """Stand-in for pyrcllite.String (the demo only touches ``data``)."""
+
+    data: str = ""
+
+
+class FakeQoS:
+    """Stand-in for pyrcllite.QoS."""
+
+    def __init__(self, label: str = "default") -> None:
+        self.label = label
+
+    @classmethod
+    def latched(cls) -> "FakeQoS":
+        """Transient-local profile used by the latch demo."""
+        return cls("latched")
+
+
+class Recorder:
+    """Everything the example did: nodes, endpoints and published samples."""
+
+    def __init__(self) -> None:
+        self.nodes: list[str] = []
+        self.destroyed: list[str] = []
+        self.publishers: list[tuple[str, str]] = []  # (node, topic)
+        self.subscriptions: list[tuple[str, str]] = []  # (node, topic)
+        self.published: list[tuple[str, str]] = []  # (topic, data)
+
+
+class FakePublisher:
+    """Publisher stub recording every sample written to its topic."""
+
+    def __init__(self, recorder: Recorder, topic: str) -> None:
+        self._recorder = recorder
+        self.topic = topic
+
+    def publish(self, msg: FakeString) -> None:
+        """Record one sample; no serialization happens."""
+        self._recorder.published.append((self.topic, msg.data))
+
+
+@dataclass
+class FakeSubscription:
+    """Subscription stub; the recorder already holds the topic."""
+
+    topic: str
+
+
+class FakeNode:
+    """Node stub: records endpoints and never dispatches a callback."""
+
+    def __init__(self, recorder: Recorder, name: str) -> None:
+        self._recorder = recorder
+        self.name = name
+        recorder.nodes.append(name)
+
+    def create_publisher(
+        self, msg_type: type, topic: str, qos: FakeQoS | None = None
+    ) -> FakePublisher:
+        """Record the endpoint and hand back a recording publisher."""
+        self._recorder.publishers.append((self.name, topic))
+        return FakePublisher(self._recorder, topic)
+
+    def create_subscription(
+        self,
+        msg_type: type,
+        topic: str,
+        callback: object,
+        qos: FakeQoS | None = None,
+    ) -> FakeSubscription:
+        """Record the endpoint; the callback is never invoked."""
+        self._recorder.subscriptions.append((self.name, topic))
+        return FakeSubscription(topic)
+
+    def spin_once(self, timeout_ms: int | None = None) -> bool:
+        """Yield instead of blocking, so the spinner thread is not a hot loop."""
+        time.sleep(0.001)
+        return False
+
+    def destroy(self) -> None:
+        """Record the teardown."""
+        self._recorder.destroyed.append(self.name)
+
+
+def _stub_pyrcllite(recorder: Recorder) -> types.ModuleType:
+    """Build the pyrcllite stand-in the example imports."""
+    module = types.ModuleType("pyrcllite")
+
+    def node(name: str) -> FakeNode:
+        return FakeNode(recorder, name)
+
+    module.__dict__.update({"Node": node, "String": FakeString, "QoS": FakeQoS})
+    return module
+
+
+@pytest.fixture
+def run_example(monkeypatch):
+    """Return a runner: argv in, Recorder of what the example did out."""
+
+    def run(*argv: str) -> Recorder:
+        recorder = Recorder()
+        monkeypatch.setitem(sys.modules, "pyrcllite", _stub_pyrcllite(recorder))
+        monkeypatch.setattr(sys, "argv", ["pub_sub.py", *argv])
+        spec = importlib.util.spec_from_file_location("pub_sub_example", _EXAMPLE)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.main()
+        return recorder
+
+    return run
+
+
+def test_sub_only_creates_no_publisher_and_publishes_nothing(run_example, capsys):
+    # issue #25: --sub-only still brought up py_talker and streamed its own
+    # Strings into the very topic it was asked to only subscribe to.
+    recorder = run_example(
+        "--sub-only", "--topic", "/t", "--duration", "0.2", "--rate", "1"
+    )
+    assert recorder.publishers == []  # no writer announced on the peer topic
+    assert recorder.published == []  # nothing injected into it
+    assert "py_talker" not in recorder.nodes
+    # it does listen on the requested topic, and only on that one
+    assert recorder.subscriptions == [("py_listener", "/t")]
+    out = capsys.readouterr().out
+    assert "published: [" not in out
+    assert "done: published 0," in out
+
+
+def test_default_mode_still_publishes(run_example):
+    # guard against over-fixing: the self-contained demo keeps both nodes
+    recorder = run_example("--topic", "/t", "--duration", "0.1", "--rate", "5")
+    assert recorder.nodes == ["py_listener", "py_talker"]
+    assert recorder.publishers == [("py_talker", "/t"), ("py_talker", "/t_latched")]
+    assert [data for topic, data in recorder.published if topic == "/t"]
+
+
+def test_pub_only_creates_no_subscription(run_example):
+    recorder = run_example(
+        "--pub-only", "--topic", "/t", "--duration", "0.1", "--rate", "5"
+    )
+    assert recorder.nodes == ["py_talker"]
+    assert recorder.subscriptions == []
+    assert recorder.published
