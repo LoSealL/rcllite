@@ -140,9 +140,16 @@ def parse_msg(text: str, package: str, name: str) -> MsgDef:
             m.group(3),
             m.group(4),
         )
+        if type_tok == "wstring" or type_tok.startswith("wstring<="):
+            # documented behaviour (README.md, AGENTS.md): wstring fields are
+            # skipped with a warning; the rest of the definition still generates
+            print(
+                f"warning: {package}/{name}: skipping unsupported wstring field "
+                f"'{member_name}' ({type_tok}{bracket or ''})",
+                file=sys.stderr,
+            )
+            continue
         member = Member(ros_type=type_tok, name=member_name)
-        if type_tok == "wstring":
-            raise ValueError(f"{package}/{name}: wstring is not supported")
         if type_tok.startswith("string<="):
             type_tok = "string"  # bounded strings serialize like strings
             member.ros_type = "string"
