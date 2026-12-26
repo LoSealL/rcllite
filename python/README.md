@@ -163,8 +163,10 @@ node` for topics (`kind: topic`), `client -> server` for services
 (`kind: service`); plumbing topics (`ros_discovery_info`, `rt/rosout`,
 `rt/parameter_events`) stay in the raw data but not in the edges.  The
 `graphml`/`gexf`/`dot` formats need the `graph` extra
-(`pip install -e ".[graph]"`).  `logs` carries the latest `rt/rosout`
-records (ROS 2 peers; rcllite nodes do not publish rosout).
+(`pip install -e ".[graph]"` — networkx only; `dot` is written directly, so
+no Graphviz / pygraphviz installation is required).  `logs` carries the
+latest `rt/rosout` records (ROS 2 peers; rcllite nodes do not publish
+rosout).
 
 ## Topology execution (GraphExecutor)
 
