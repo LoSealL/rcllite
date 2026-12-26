@@ -2,12 +2,13 @@
 
 Python bindings for [rcllite](../README.md), built on
 [TVM FFI](https://github.com/apache/tvm-ffi) — the same mechanism vila uses.
-Three areas are covered: **node initialization and execution** (creating a
+Four areas are covered: **node initialization and execution** (creating a
 node brings a ROS 2-visible participant onto the DDS graph, and the
 executor calls keep it alive and processing), **typed pub/sub** (exchange
-the shipped ROS 2 message types with ROS 2 / rcllite C++ peers), and
+the shipped ROS 2 message types with ROS 2 / rcllite C++ peers),
 **runtime graph sniffing** (observing all live nodes and saving the
-directed data-flow graph).
+directed data-flow graph), and **topology execution** (running every node
+of a topology in one process with `GraphExecutor`).
 
 ## Setup
 

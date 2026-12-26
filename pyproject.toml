@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pyrcllite"
-description = "Python bindings for rcllite: node initialization and execution"
+description = "Python bindings for rcllite: node init/spin, typed pub/sub, live graph sniffing, topology execution"
 readme = "python/README.md"
 requires-python = ">=3.12"
 authors = [{ name = "rcllite contributors" }]
