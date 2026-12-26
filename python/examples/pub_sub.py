@@ -84,21 +84,24 @@ def main() -> None:
         spinner = threading.Thread(target=spin, daemon=True)
         spinner.start()
 
-    talker = pyrcllite.Node("py_talker")
-    pub = talker.create_publisher(pyrcllite.String, args.topic)
+    talker = None if args.sub_only else pyrcllite.Node("py_talker")
+    pub = talker.create_publisher(pyrcllite.String, args.topic) if talker else None
     count = 0
     deadline = time.monotonic() + args.duration
     try:
         while time.monotonic() < deadline:
-            msg = pyrcllite.String(data=f"hello from pyrcllite #{count}")
-            pub.publish(msg)
-            print(f"published: [{msg.data}]")
-            count += 1
+            if pub is not None:
+                msg = pyrcllite.String(data=f"hello from pyrcllite #{count}")
+                pub.publish(msg)
+                print(f"published: [{msg.data}]")
+                count += 1
+            # --sub-only writes nothing: it just waits out the window while
+            # the listener's spinner thread keeps dispatching callbacks.
             time.sleep(1.0 / args.rate)
     except KeyboardInterrupt:
         pass
 
-    if not args.pub_only and not args.sub_only and listener:
+    if not args.pub_only and not args.sub_only and listener and talker:
         # Transient-local latch: publish after the volatile phase, then let a
         # late-joining subscription receive it (map-path hot reload pattern).
         latched = pyrcllite.String(data=f"latched at #{count}")
@@ -120,7 +123,8 @@ def main() -> None:
             + (" (OK)" if late == [latched.data] else " (FAILED)")
         )
 
-    talker.destroy()
+    if talker is not None:
+        talker.destroy()
     spin_stop.set()
     if spinner is not None:
         spinner.join()
