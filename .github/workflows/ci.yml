@@ -39,7 +39,7 @@ jobs:
       # cwd fallback cannot mask a missing copy), then run the pytest suite.
       - name: Python FFI smoke (pyrcllite/_native staged by //src/ffi:rcllite_ffi)
         run: |
-          pip3 install --break-system-packages --user -e . pytest
+          pip3 install --break-system-packages --user -e ".[test]"
           (cd /tmp && python3 -c "import pyrcllite; pyrcllite._ffi.ffi()")
           python3 -m pytest
       - name: Unit tests (mock ddsc, no network)

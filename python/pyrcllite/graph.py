@@ -35,6 +35,38 @@ def _networkx() -> Any:
     return networkx
 
 
+def _dot_id(value: Any) -> str:
+    """Quote a value as a DOT id, escaping backslashes, quotes and newlines."""
+    text = str(value).replace("\\", "\\\\").replace('"', '\\"')
+    return '"' + text.replace("\n", "\\n") + '"'
+
+
+def _dot_attrs(attrs: dict[str, Any]) -> str:
+    """Render a networkx attribute dict as a DOT attribute list."""
+    if not attrs:
+        return ""
+    body = ", ".join(f"{_dot_id(key)}={_dot_id(val)}" for key, val in attrs.items())
+    return f" [{body}]"
+
+
+def _write_dot(graph: nx.DiGraph, path: Path) -> None:
+    """Write ``graph`` as a DOT document.
+
+    networkx routes DOT output through pygraphviz/pydot, neither of which is
+    part of the ``graph`` extra (pygraphviz would also require a Graphviz
+    installation).  The graphs built by :meth:`GraphMonitor.digraph` are plain
+    — string ids, string attributes — so the DOT text is written here and
+    ``dot`` output stays available with networkx alone.
+    """
+    lines = ["digraph {"]
+    for node, attrs in graph.nodes(data=True):
+        lines.append(f"  {_dot_id(node)}{_dot_attrs(attrs)};")
+    for source, target, attrs in graph.edges(data=True):
+        lines.append(f"  {_dot_id(source)} -> {_dot_id(target)}{_dot_attrs(attrs)};")
+    lines.append("}")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 class GraphMonitor:
     """Observe the live node graph on the DDS domain.
 
@@ -88,7 +120,8 @@ class GraphMonitor:
 
         ``json`` (default) writes the raw snapshot document — nodes, topics,
         services, edges, endpoints and the rosout log ring; ``graphml`` /
-        ``gexf`` / ``dot`` write the directed graph via networkx.
+        ``gexf`` / ``dot`` write the directed graph (networkx; ``dot`` is
+        emitted directly, no Graphviz needed).
         """
         path = Path(path)
         if fmt == "json":
@@ -101,7 +134,7 @@ class GraphMonitor:
         elif fmt == "gexf":
             networkx.write_gexf(graph, path)
         elif fmt == "dot":
-            networkx.nx_agraph.write_dot(graph, path)  # needs pygraphviz
+            _write_dot(graph, path)
         else:
             raise ValueError(f"unknown format: {fmt}")
         return path

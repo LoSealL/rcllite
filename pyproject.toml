@@ -19,7 +19,7 @@ dependencies = ["apache-tvm-ffi>=0.1.12"]
 Home = "https://github.com/llteco/rcl"
 
 [project.optional-dependencies]
-test = ["pytest"]
+test = ["pytest", "networkx"]
 graph = ["networkx"]
 launch = ["PyYAML"]
 
