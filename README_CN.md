@@ -184,6 +184,82 @@ long speed = node->get_parameter<int64_t>("speed");
 
 `examples/` 内含 talker / listener / GetParameters 服务端与客户端 / 参数演示。
 
+## 节点生命周期钩子（`on_init` / `on_deinit`）
+
+这是 rcllite 自有的一套节点生命周期，**不是** ROS 2 managed lifecycle
+（`rclcpp_lifecycle` 状态机与 `/change_state` 服务仍不支持）。`GraphExecutor`
+为每个节点调用两个钩子，并按确定性的 feeder-first 顺序收尾，让流水线能把最终
+结果冲刷到下游。
+
+```cpp
+class NodeB : public rcl::Node {
+ public:
+  NodeB(const std::string& name, const std::string& ns) : rcl::Node(name, ns) {}
+
+  // 在这里接端点：每个节点调用一次，按拓扑序，在全部节点构造完成后、
+  // 任何数据开始流动之前。
+  void on_init() override {
+    pub_ = create_publisher<rcl_interfaces::msg::Parameter>("sum");
+    create_subscription<rcl_interfaces::msg::Parameter>(
+        "counter", [this](const rcl_interfaces::msg::Parameter& m) { /* ... */ });
+    worker_ = std::thread([this] { run(); });
+  }
+
+  // 在这里收尾：落盘、发布最终 latch，且必须等所有输出发完才返回。
+  void on_deinit() override {
+    stop_ = true;
+    worker_.join();  // 安全：batch 已上报
+    rcl_interfaces::msg::Parameter final_msg;  // 所有 feeder 已收尾
+    final_msg.name = "final";
+    pub_->publish(final_msg);
+  }
+
+ private:
+  void run() {
+    if (!wait_graph_active()) return;  // false = 图正在展开，别再流
+    while (!stop_) { /* 持续发布 ... */ }
+    mark_batch_finished();  // 任意线程；它才会解锁 on_deinit
+  }
+
+  std::shared_ptr<rcl::Publisher<rcl_interfaces::msg::Parameter>> pub_;
+  std::thread worker_;
+  std::atomic<bool> stop_{false};
+};
+RCLLITE_REGISTER_NODE(NodeB);
+
+rcl::GraphExecutor exec(R"({"nodes": [{"name": "b", "class": "NodeB"}]})");
+exec.set_on_finished([] { /* 全部 class 节点的 on_deinit 已返回 */ });
+std::thread spinner([&exec] { exec.spin(); });
+```
+
+- **`on_init()`** 在构造 `GraphExecutor` 的线程上执行，每个节点一次、按拓扑序，
+  早于任何发布线程启动、也早于图被标记为 active。此时已声明的端点（构造函数
+  或 `on_init` 里建的）就是结束顺序所依据的全部端点。抛异常会展开整张图：
+  放行被 park 的工作线程，构造函数重新抛出 `rcl::Error`。
+- **`on_deinit()`** 跑在它自己的线程上——绝不是 spin 线程（spin 仍在派发回调），
+  因此要与仍在飞行中的回调按并发对待。抛异常只打日志，该节点仍算完成，图继续
+  收尾。
+- 两个钩子默认都是空实现。从不调用 `mark_batch_finished()` 的节点永远不会收尾，
+  它的下游也一样。
+- **`wait_graph_active()`** 把流式工作线程 park 到全部 `on_init` 跑完
+  （`false` = 图正在展开，直接退出不要流）。**`mark_batch_finished()`** 上报本
+  节点 batch 完成（任意线程，重复上报被忽略）。**`request_graph_shutdown()`**
+  只是通知宿主（`GraphExecutor::set_on_shutdown`），宿主仍需自己 `cancel()`。
+  没有装 `LifecycleSink` 时（`GraphExecutor` 之外的独立节点）它们退化成「打日志
+  的空操作 / 立即返回 `true`」，无宿主的节点不会挂住任何东西。
+- **结束顺序是 feeder-first。** 只有经拓扑 `class` 字段实例化的节点参与：`c`
+  订阅了 `b` 发布的 topic 即 `b` feeds `c`，依据是节点用 `create_publisher` /
+  `create_subscription` 声明的端点——不靠发现；配置驱动的裸端点、管线 topic
+  （`/parameter_events`、`/ros_discovery_info`、`/rosout`）与自环都不算，且这张
+  图在构造结束时即固定。节点的 `on_deinit` 启动条件是：自己已上报 batch **且**
+  每个 feeder 的 `on_deinit` 都已返回——因此上报顺序无关，收尾时订阅里已经握着
+  feeder 的最终样本。互相成环的接线会（Tarjan SCC）塌缩成一个单元，成员一起
+  deinit，且只有全部成员完成才算该单元完成。拓扑级 `"deinit_drain"`（秒，默认
+  `0.3`）会在每次 `on_deinit` 前先睡一会儿，让在途样本落地。
+- 调度 pass 跑在 executor 的 spin 线程上（一个 guard 触发的 waitable），没有私有
+  调度线程；`set_on_finished` 在全部 class 节点的 `on_deinit` 返回后触发一次，
+  `finished()` 反映同一状态。
+
 ## 消息类型
 
 - **官方接口在构建时生成**：`builtin_interfaces`、`rcl_interfaces`（参数所需全部 msg/srv）、
@@ -252,7 +328,10 @@ examples/ tests/      示例与测试（gtest 单元=mock；端到端=manual 标
 
 - 服务/参数仅与 `rmw_cyclonedds_cpp` 节点互通（见上表，ROS 2 本身的跨 rmw 限制）。
 - `ros2 node info` 端点列表为空（图通告未上报实体 GID）。
-- 无 action、lifecycle、timers、guards 对用户暴露、进程内(intra-process)通信。
+- 无 action、ROS 2 managed lifecycle（lifecycle node 状态机 / `rclcpp_lifecycle`）、
+  timers、guards 对用户暴露、进程内(intra-process)通信。rcllite 自有一套节点
+  生命周期钩子（`on_init` / `on_deinit`）与 GraphExecutor 驱动的结束顺序，见上文
+  「节点生命周期钩子」。
 - 消息不携带 DDS key；内容过滤等 DDS 高级特性未暴露。
 - 绑定 CycloneDDS 0.10.x（0.11+ 的 sertype 接口有变化，适配留作后续）。
 - `wstring` 类型不支持（codegen 跳过并告警）。

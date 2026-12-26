@@ -1,6 +1,6 @@
 ---
 name: write-node
-description: 用 C++ 编写新的 rcllite 节点：publisher/subscription/service/client/parameter/executor 的 API 用法、行为节点类注册（RCLLITE_REGISTER_NODE）、GraphExecutor 拓扑执行、BUILD 目标写法与线程模型。当需要新建可执行节点、给 examples 加示例、或解释 rcllite C++ API 用法时使用。
+description: 用 C++ 编写新的 rcllite 节点：publisher/subscription/service/client/parameter/executor 的 API 用法、行为节点类注册（RCLLITE_REGISTER_NODE）、GraphExecutor 拓扑执行、节点生命周期钩子（on_init/on_deinit 与 feeder-first 结束顺序）、BUILD 目标写法与线程模型。当需要新建可执行节点、给 examples 加示例、或解释 rcllite C++ API 用法时使用。
 ---
 
 # 编写新的 C++ 节点
@@ -144,6 +144,77 @@ std::thread spinner([&executor]() { executor.spin(); });
   dlopen/运行时插件，未链接的节点以独立进程跑、线上互通。
 - 完整参照：`examples/graph/abc_graph.cpp`（A 计数→B 累加→C 打印，main 自带
   流水线断言）。
+
+## 节点生命周期钩子（on_init / on_deinit）
+
+rcllite 自有的节点生命周期（**不是** ROS 2 managed lifecycle /
+`rclcpp_lifecycle`——那套状态机仍不支持）：`GraphExecutor` 逐节点调用
+`on_init`，再按 feeder-first 顺序调用 `on_deinit`。声明在 `rcllite/node.hpp`
+（`on_init` / `on_deinit` / `LifecycleSink` / `mark_batch_finished` /
+`request_graph_shutdown` / `wait_graph_active`）。
+
+```cpp
+class NodeB : public rcl::Node {
+ public:
+  NodeB(const std::string& name, const std::string& ns) : rcl::Node(name, ns) {}
+
+  void on_init() override {   // 接端点：拓扑序，早于任何数据流动
+    pub_ = create_publisher<rcl_interfaces::msg::Parameter>("sum");
+    create_subscription<rcl_interfaces::msg::Parameter>(
+        "counter", [this](const rcl_interfaces::msg::Parameter& m) { /* ... */ });
+    worker_ = std::thread([this] { run(); });
+  }
+
+  void on_deinit() override { // 落盘 + 发最终 latch；返回即代表输出已发完
+    stop_ = true;
+    worker_.join();           // 安全：batch 已上报
+    rcl_interfaces::msg::Parameter final_msg;
+    final_msg.name = "final";
+    pub_->publish(final_msg);
+  }
+
+ private:
+  void run() {
+    if (!wait_graph_active()) return;  // false = 图正在展开，别流
+    while (!stop_) { /* ... */ }
+    mark_batch_finished();             // 任意线程；它才解锁 on_deinit
+  }
+  std::shared_ptr<rcl::Publisher<rcl_interfaces::msg::Parameter>> pub_;
+  std::thread worker_;
+  std::atomic<bool> stop_{false};
+};
+RCLLITE_REGISTER_NODE(NodeB);
+```
+
+语义（以 `src/rcllite/graph_executor.cpp` 为准）：
+
+- `on_init`：跑在构造 `GraphExecutor` 的线程上，每节点一次、按拓扑序；早于
+  发布线程启动、也早于图被标记 active。抛异常 → 放行被 park 的工作线程、
+  取消 executor，构造函数抛 `rcl::Error`（整图展开）。
+- `on_deinit`：跑在独立线程上（**不是** spin 线程，spin 仍在派发回调，故要与
+  在途回调并发对待）；抛异常只打日志，该节点仍算完成、图继续收尾。
+- 两个钩子默认空实现。从不调 `mark_batch_finished()` 的节点永不收尾，它的下游
+  也一样。
+- **结束顺序（feeder-first）**：只有拓扑 `class` 节点参与；`b` feeds `c` = `c`
+  订阅了 `b` 发布的 topic，依据是节点用 `create_publisher` /
+  `create_subscription` 声明的端点（不靠发现；配置驱动的裸端点、管线 topic
+  `/parameter_events`·`/ros_discovery_info`·`/rosout`、自环都不算，且图在构造
+  结束时固定）。`on_deinit` 启动条件 = 自身（及其环内成员）已上报 batch **且**
+  全部 feeder 的 `on_deinit` 已返回 → 上报顺序无关，收尾时订阅已握着 feeder 的
+  最终样本。成环接线按 Tarjan SCC 塌缩为一个单元：成员一起 deinit，且全部成员
+  完成才算该单元完成。拓扑级 `"deinit_drain"`（秒，默认 `0.3`）在每次
+  `on_deinit` 前先睡，让在途样本落地。
+- 调度 pass 跑在 spin 线程（guard 触发的 waitable，无私有调度线程）；
+  `set_on_finished` 在全部 class 节点的 `on_deinit` 返回后触发一次，
+  `finished()` 是同一状态的权威查询。
+- 配套 API：`wait_graph_active()`（park 到全部 `on_init` 跑完；`false` = 图
+  正在展开，直接退出）、`mark_batch_finished()`（任意线程，重复上报被忽略）、
+  `request_graph_shutdown()`（只通知宿主 `set_on_shutdown`，宿主仍需自己
+  `cancel()`）。没装 `LifecycleSink`（`GraphExecutor` 之外的独立节点）时分别
+  退化为打日志的空操作 / 立即 `true` / 空操作。
+- 测试参照：`tests/graph_executor_test.cpp` 的 lifecycle 组
+  （`DeinitRunsFeederFirstRegardlessOfReportOrder`、
+  `CyclicWiringCollapsesIntoOneUnit`、`OnInitThrowUnwindsTheGraph` 等）。
 
 ## 线程模型（写代码必须遵守）
 
