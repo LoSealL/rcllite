@@ -219,6 +219,91 @@ long speed = node->get_parameter<int64_t>("speed");
 `examples/` contains a talker / listener / GetParameters server and client /
 parameter demos.
 
+## Node lifecycle hooks (`on_init` / `on_deinit`)
+
+This is rcllite's own node lifecycle, **not** ROS 2 managed lifecycle (the
+`rclcpp_lifecycle` state machine and its `/change_state` services are still
+unsupported).  `GraphExecutor` calls two hooks per node and finalizes the graph
+in a deterministic, feeder-first order, so a pipeline can flush its final
+results downstream.
+
+```cpp
+class NodeB : public rcl::Node {
+ public:
+  NodeB(const std::string& name, const std::string& ns) : rcl::Node(name, ns) {}
+
+  // Wire endpoints here: called once per node, in topology order, after every
+  // node is constructed and before anything streams.
+  void on_init() override {
+    pub_ = create_publisher<rcl_interfaces::msg::Parameter>("sum");
+    create_subscription<rcl_interfaces::msg::Parameter>(
+        "counter", [this](const rcl_interfaces::msg::Parameter& m) { /* ... */ });
+    worker_ = std::thread([this] { run(); });
+  }
+
+  // Finalize here: write artifacts, publish the final latches, and return
+  // only once every output is out.
+  void on_deinit() override {
+    stop_ = true;
+    worker_.join();  // safe: the batch was already reported
+    rcl_interfaces::msg::Parameter final_msg;  // every feeder already finalized
+    final_msg.name = "final";
+    pub_->publish(final_msg);
+  }
+
+ private:
+  void run() {
+    if (!wait_graph_active()) return;  // false = the graph is unwinding
+    while (!stop_) { /* stream ... */ }
+    mark_batch_finished();  // any thread; this is what unlocks on_deinit
+  }
+
+  std::shared_ptr<rcl::Publisher<rcl_interfaces::msg::Parameter>> pub_;
+  std::thread worker_;
+  std::atomic<bool> stop_{false};
+};
+RCLLITE_REGISTER_NODE(NodeB);
+
+rcl::GraphExecutor exec(R"({"nodes": [{"name": "b", "class": "NodeB"}]})");
+exec.set_on_finished([] { /* every class node's on_deinit returned */ });
+std::thread spinner([&exec] { exec.spin(); });
+```
+
+- **`on_init()`** runs on the thread that constructs the `GraphExecutor`, once
+  per node, in topology order, before any publisher starts and before the graph
+  is declared active.  The endpoints declared by then (constructor or
+  `on_init`) are what the finish order sees.  A throw unwinds the whole graph:
+  parked workers are released and the constructor rethrows `rcl::Error`.
+- **`on_deinit()`** runs on its own thread — never the spin thread, which keeps
+  dispatching — so treat it as concurrent with callbacks still in flight.  A
+  throw is logged and the node still counts as finished; the graph continues.
+- Both hooks default to no-ops.  A node that never calls
+  `mark_batch_finished()` never finalizes, and neither do its consumers.
+- **`wait_graph_active()`** parks a streaming worker until every `on_init` ran
+  (`false` = the graph is unwinding, exit without streaming).
+  **`mark_batch_finished()`** reports this node's batch complete (any thread,
+  repeats ignored).  **`request_graph_shutdown()`** only notifies the host
+  (`GraphExecutor::set_on_shutdown`); the host still calls `cancel()`.  With no
+  `LifecycleSink` installed (a standalone node outside `GraphExecutor`) they
+  degrade to a logged no-op / immediate `true`, so unhosted nodes never hang.
+- **Finish order is feeder-first.**  Only nodes instantiated through the
+  topology `class` field take part.  `b` feeds `c` when `c` subscribes a topic
+  `b` publishes, read from the endpoints the nodes declared with
+  `create_publisher` / `create_subscription` — no discovery, and config-driven
+  raw endpoints, the plumbing topics (`/parameter_events`,
+  `/ros_discovery_info`, `/rosout`) and self-edges do not count; the graph is
+  fixed when construction ends.  A node's `on_deinit` starts once it has
+  reported its batch **and** every feeder's `on_deinit` has returned, so report
+  order is irrelevant and subscriptions already hold the feeders' finals.
+  Mutually wired cycles collapse into one unit (Tarjan SCC) whose members
+  deinit together, and a unit counts as done only when every member finished.
+  A topology-level `"deinit_drain"` (seconds, default `0.3`) sleeps before each
+  `on_deinit` so in-flight samples land.
+- Scheduling passes run on the executor's spin thread through a
+  guard-triggered waitable — there is no private scheduler thread.
+  `set_on_finished` fires once when every class node's `on_deinit` has
+  returned; `finished()` reports the same state.
+
 ## Message types
 
 - **Official interfaces are generated at build time**: `builtin_interfaces`,
@@ -336,8 +421,11 @@ examples/ tests/      examples and tests (gtest unit=mock; end-to-end=manual tag
   the table above; a cross-rmw limitation of ROS 2 itself).
 - The `ros2 node info` endpoint list is empty (the graph announcement does
   not report entity GIDs).
-- No actions, lifecycle, timers, user-exposed guards, or intra-process
-  communication.
+- No actions, ROS 2 managed lifecycle (lifecycle nodes / `rclcpp_lifecycle`
+  state machine), timers, user-exposed guards, or intra-process communication.
+  rcllite does provide its own node lifecycle hooks (`on_init` / `on_deinit`)
+  with a `GraphExecutor`-driven finish order — see "Node lifecycle hooks"
+  above.
 - Messages carry no DDS key; advanced DDS features such as content filtering
   are not exposed.
 - Bound to CycloneDDS 0.10.x (the sertype interface changed in 0.11+;

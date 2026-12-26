@@ -52,9 +52,11 @@ BUILD 体系均为本仓库自有。互通目标是**线协议兼容**而非源�
   `Gid` 字段随版本变化：humble 为 `char[24]`，iron/jazzy/rolling 为 `char[16]`；
   对接其它发行版需把 `rmw_dds_common` 的 pin 换到对应分支。
 
-已知限制：无 action / lifecycle / timers / intra-process；`ros2 node info` 端点
-列表为空；消息不带 DDS key；`wstring` 不支持（codegen 跳过并告警）；绑定
-CycloneDDS 0.10.x。
+已知限制：无 action / ROS 2 managed lifecycle（lifecycle node 状态机 /
+`rclcpp_lifecycle`）/ timers / intra-process；`ros2 node info` 端点列表为空；
+消息不带 DDS key；`wstring` 不支持（codegen 跳过并告警）；绑定 CycloneDDS
+0.10.x。rcllite 自有一套节点生命周期钩子（`on_init` / `on_deinit` +
+`LifecycleSink`），由 GraphExecutor 按 feeder-first 顺序驱动（见下文）。
 
 ## 周边能力（src/rcllite 核心之外）
 
@@ -74,7 +76,12 @@ CycloneDDS 0.10.x。
 - **GraphExecutor**（`src/rcllite/graph_executor.hpp`）：读拓扑 JSON（"node.yaml
   大合集"）在单进程内拉起全部节点——参数声明、裸 pub/sub 端点（opaque CDR，
   `payload_hex` + `rate_hz`）、QoS、相对 topic 展开；全部节点跑在一个共享
-  Executor 上。schema 支持 `class` 字段实例化已注册的行为节点类。
+  Executor 上。schema 支持 `class` 字段实例化已注册的行为节点类。它同时驱动
+  节点生命周期钩子：`on_init` 在构造线程上按拓扑序逐个调用（抛异常即展开整图
+  并抛 `rcl::Error`）；`on_deinit` 在该节点 `mark_batch_finished()` 且全部
+  feeder 的 `on_deinit` 返回后、于独立线程上按 feeder-first 顺序调用（成环接线
+  按 Tarjan SCC 塌缩为一个单元，抛异常只记日志、节点仍算完成）。只有 `class`
+  节点参与结束顺序，调度 pass 走 executor 的 guard waitable（spin 线程）。
 - **节点类注册表**（`src/rcllite/node_registry.hpp`）：基于 vila
   `GlobalFactoryRegistry` 的编译期注册；`RCLLITE_REGISTER_NODE(Cls)` 注册
   行为节点类（`Cls : rcl::Node`，构造函数即行为），拓扑 `class` 字段按名
