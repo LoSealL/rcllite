@@ -110,8 +110,9 @@ bazelisk test //tests:py_types_up_to_date  # 漂移校验（含在 //tests/... �
 生成的类都是 `Message` 子类、自动进 `WIRE_TYPES`；要在包顶层可见就把它加进
 `messages.py` 的 `__all__` 与 `pyrcllite/__init__.py` 的重导出。非自带类型在
 create_* 即 TypeError（不静默失配）。回调在 spin 线程派发（FFI 已放 GIL），
-publish 任意线程可调；**返回的 Publisher/Subscription 必须保持引用**（GC 即
-销毁端点）。全量演示 `python/examples/pub_sub.py`（回环 + latch + TCP）。
+publish 任意线程可调；**端点由 node 持有**（rclpy 语义，`_endpoints` 存强引用）：
+丢弃 `create_*` 返回值安全，端点存活到 `node.destroy()` 或其显式 `destroy()`。
+全量演示 `python/examples/pub_sub.py`（回环 + latch + TCP）。
 
 ### 2. 运行图嗅探（`graph.py`，C++ 侧 `src/rcllite/graph.hpp`）
 
