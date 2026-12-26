@@ -215,13 +215,25 @@ rcllite_msg_library(
   阻塞变体（`publish(msg, timeout)`、`wait_for_subscribers`）会停住调用线程。
 - 回调（订阅、服务、参数服务）统一在 `Executor::spin` 的线程内派发，
   单 executor 内回调天然串行，无需加锁。
+- 回调内发出的写（订阅/服务回调里的 `publish`、`async_send_request`）不在
+  spin 线程直接写：序列化后的载荷拷贝进该 executor 的缓冲池，排入**每
+  Executor 一个的 FIFO 写线程**（首次入队时启动）。`publish` 入队即返回
+  true、绝不阻塞 spin 线程——这正是回调不再与「只有 spin 线程能排空」的
+  `refuse_when_full()` reader 互等的原因。后果：入队后的写若失败或在 QoS
+  wait 策略下超时，只在写线程打日志（回调拿不到），该背压作用在写线程而非
+  回调上；每 executor 内保持入队顺序，其他线程的写可能与之交错。服务应答
+  不入队，仍在 spin 线程直接写。
+- Executor 析构期间不派发回调：`~Executor` 持续丢弃各 reader 收到的样本，
+  直到挂起写排空，再停并 join 写线程——挂起写是被写完而非丢弃，但 teardown
+  会阻塞到写线程空闲，其间收到的样本不会触发回调。
 - 订阅回调两种签名：`const T&` 只在回调期间有效（样本反序列化进订阅自己
   复用的 scratch，故 `deserialize` 必须给每个字段赋值——生成代码满足）；
   `std::shared_ptr<const T>` 可留存、可在任意线程释放，留存只加引用计数、
   不再拷贝，最后一个持有者放手后消息由 rcllite 回收。
 - 序列化缓冲会复用，线协议不变，只省掉每个样本「新分配 + 首次缺页」：
   `publish` 用每线程一份的缓冲（超过 128 MiB 写完即还），样本载荷走进程级
-  空闲表（空闲预算 256 MiB）。
+  空闲表（空闲预算 256 MiB）。回调内入队的写会多做一次载荷拷贝，缓冲取自
+  每 executor 的小池（最多 8 个，每个最多保留 16 MiB）。
 - 同步 `Client::call` 需要 executor 在另一线程 spin。
 
 ## QoS 子集

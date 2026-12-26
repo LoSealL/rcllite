@@ -140,6 +140,14 @@ bazelisk test //tests/...      # 单元测试必须通过（mock ddsc，无网�
 - 回调统一在 `Executor::spin` 线程内派发，单 executor 内串行、无需加锁；
   `publish` / `async_send_request` 可在任意线程调用；同步 `Client::call`
   需要 executor 在另一线程 spin。写示例与文档时遵守此线程模型。
+- 回调内（订阅/服务回调里）的 `publish` / `async_send_request` 不在 spin
+  线程直接写：载荷拷贝进该 executor 的缓冲池，排入每 Executor 一个的 FIFO
+  写线程（`detail::DeferredWriter`，首次入队时起线程），入队即返回 Ok、
+  不阻塞 spin 线程——回调因此不会与「只有 spin 线程能排空」的有界 reader
+  互等。入队后的失败/超时只在写线程打日志，回调拿不到；QoS wait 背压作用
+  在写线程上。服务应答走 `Writer::write_direct`，仍在 spin 线程同步写。
+  `~Executor` 不派发回调：只 `discard()` 各 reader 收到的样本直到挂起写
+  排空，再 join 写线程（挂起写是写完而非丢弃）。
 - 订阅回调两种签名：`const T&` 只在回调期间有效（样本反序列化进订阅自己
   复用的 scratch，所以 `deserialize` 必须给每个字段赋值——生成代码满足，手写
   类型要自查）；`std::shared_ptr<const T>` 可留存、可在任意线程释放，留存只加
