@@ -58,6 +58,10 @@ class Subscription : public EntityBase {
 
   dds_entity_t condition() const override { return reader_->read_condition(); }
 
+  void discard() override {
+    reader_->take([](const uint8_t*, size_t, const dds_sample_info_t&) {});
+  }
+
   /// Drain all received samples, deserializing and invoking the callback.
   void dispatch() override {
     reader_->take(

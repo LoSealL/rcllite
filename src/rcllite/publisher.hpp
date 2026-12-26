@@ -56,6 +56,8 @@ class Publisher {
   /// in-flight window (keep-last depth) awaits reader acknowledgement —
   /// returns false if that wait timed out (nothing written).  Throws if the
   /// write itself fails.  Safe to call from any thread.
+  /// Inside an Executor callback the write is queued to the executor's
+  /// deferred writer thread and returns true as soon as it is queued.
   bool publish(const MessageT& msg) {
     CdrWriter& w = detail::thread_writer();
     w.reset();

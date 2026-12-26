@@ -35,6 +35,8 @@ class EntityBase {
   virtual ~EntityBase() = default;
   virtual dds_entity_t condition() const = 0;
   virtual void dispatch() = 0;
+  /// Drop pending samples without running callbacks (executor teardown).
+  virtual void discard() {}
 };
 
 /// Base for the template-free parts of Node shared with parameter support.
