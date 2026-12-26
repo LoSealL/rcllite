@@ -16,6 +16,10 @@
 
 namespace rcl {
 
+namespace detail {
+class DeferredWriter;
+}  // namespace detail
+
 /// Single-threaded executor modelled after rclcpp's, reduced to the
 /// essentials: wait on all attached conditions (read conditions of
 /// subscriptions/services/clients plus node change guards plus the cancel
@@ -23,6 +27,13 @@ namespace rcl {
 ///
 /// Nodes may be added/removed and entities created/destroyed while spinning;
 /// node change guards wake the executor and the attachment set is reconciled.
+///
+/// Callbacks run on the spin thread, which is also the only thread draining
+/// every attached reader.  A DDS write issued from a callback therefore
+/// cannot be allowed to block on a full bounded reader of this executor, or
+/// it would wait for a reader whose drain waits for the same thread: writes
+/// published from callbacks are queued to a dedicated writer thread instead,
+/// so the spin thread always returns to drain subscriptions.
 class Executor {
  public:
   Executor();
@@ -71,6 +82,8 @@ class Executor {
 
   bool wait_and_process(dds_duration_t timeout);
 
+  /// Writes queued by callbacks during dispatch; drained off the spin thread.
+  std::unique_ptr<detail::DeferredWriter> deferred_;
   dds_entity_t waitset_ = DDS_RETCODE_ERROR;
   dds::GuardCondition cancel_guard_;
   dds::GuardCondition wake_guard_;  // add_node wakeups, no cancel semantics

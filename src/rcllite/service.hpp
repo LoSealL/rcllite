@@ -78,6 +78,10 @@ class Service : public EntityBase {
 
   dds_entity_t condition() const override { return request_reader_->read_condition(); }
 
+  void discard() override {
+    request_reader_->take([](const uint8_t*, size_t, const dds_sample_info_t&) {});
+  }
+
   /// Drain pending requests: deserialize, run the callback, send the reply
   /// with the request's header echoed back.
   void dispatch() override {
@@ -94,7 +98,7 @@ class Service : public EntityBase {
         CdrWriter w;
         write_service_header(w, h);
         Response::serialize(resp, w);
-        reply_writer_->write(w.payload().data(), w.payload().size());
+        reply_writer_->write_direct(w.payload().data(), w.payload().size());
       } catch (const std::exception& e) {
         RCLLITE_LOGE("failed to handle request: {} (payload {} bytes)", e.what(), size);
       }
@@ -171,6 +175,10 @@ class Client : public EntityBase {
   }
 
   dds_entity_t condition() const override { return response_reader_->read_condition(); }
+
+  void discard() override {
+    response_reader_->take([](const uint8_t*, size_t, const dds_sample_info_t&) {});
+  }
 
   /// Drain pending responses and complete the matching futures/callbacks.
   void dispatch() override {

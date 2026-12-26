@@ -193,4 +193,61 @@ TEST(QosE2E, BoundedReaderPacesLosslessStream) {
       << "publish stalled beyond the consumer pace";
 }
 
+TEST(QosE2E, CallbackPublishToBoundedReaderDoesNotDeadlock) {
+  auto node_a = std::make_shared<rcl::Node>("cb_pub");
+  auto node_b = std::make_shared<rcl::Node>("cb_sub");
+
+  std::atomic<int> received{0};
+  node_b->create_subscription<Parameter>(
+      "cb_bounded", [&](const Parameter&) { ++received; },
+      rcl::QoS().refuse_when_full(1));
+  auto bounded =
+      node_a->create_publisher<Parameter>("cb_bounded", rcl::QoS().keep_last(2));
+  ASSERT_TRUE(bounded->wait_for_subscribers(10s));
+
+  std::atomic<int> fired{0};
+  std::atomic<int> failed{0};
+  node_a->create_subscription<Parameter>(
+      "cb_trigger",
+      [&](const Parameter&) {
+        ++fired;
+        Parameter m;
+        m.name = "frame";
+        // The first write fills the bounded reader; the second used to park
+        // the spin thread inside dds_write, waiting for that reader to be
+        // drained by the very thread stuck in the callback.
+        if (!bounded->publish(m) || !bounded->publish(m)) {
+          ++failed;
+        }
+      },
+      rcl::QoS().keep_last(2));
+  auto trigger =
+      node_b->create_publisher<Parameter>("cb_trigger", rcl::QoS().keep_last(2));
+  ASSERT_TRUE(trigger->wait_for_subscribers(10s));
+
+  rcl::Executor exec;
+  exec.add_node(node_a);
+  exec.add_node(node_b);
+  std::atomic<bool> spinning{true};
+  std::thread spinner([&exec, &spinning]() {
+    while (spinning.load()) {
+      exec.spin_once(20ms);
+    }
+  });
+
+  Parameter tick;
+  tick.name = "go";
+  EXPECT_TRUE(trigger->publish(tick));
+  for (int i = 0; i < 500 && received.load() < 2; ++i) {
+    std::this_thread::sleep_for(10ms);
+  }
+  spinning.store(false);
+  exec.cancel();
+  spinner.join();
+
+  EXPECT_EQ(fired.load(), 1);
+  EXPECT_EQ(failed.load(), 0);
+  EXPECT_EQ(received.load(), 2);
+}
+
 }  // namespace

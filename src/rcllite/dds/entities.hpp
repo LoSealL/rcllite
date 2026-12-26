@@ -96,23 +96,23 @@ class Writer {
   /// Thread-safe: CycloneDDS writers may be written from any thread.
   /// With `QoS::Wait` set, blocks while the in-flight window (keep-last depth)
   /// is unacknowledged by the matched readers; `TimedOut` means the sample
-  /// was NOT written.
+  /// was NOT written.  Inside an Executor callback the payload is queued to
+  /// the executor's deferred writer thread instead (never blocks the spin
+  /// thread) and WriteStatus::Ok is returned immediately.
   WriteStatus write(const uint8_t* payload, size_t size);
+
+  /// Write synchronously, bypassing executor deferral.  For framework
+  /// channels whose default QoS cannot block (service replies); node data
+  /// publishes go through write().
+  WriteStatus write_direct(const uint8_t* payload, size_t size);
 
   /// Number of matched readers (publisher-side availability check).
   size_t reader_count() const;
 
  private:
-  std::string topic_;  // DDS name, for diagnostics
-  dds_entity_t wr_ = DDS_RETCODE_ERROR;
-  struct ddsi_sertype* sertype_ = nullptr;  // owned by the topic
-  // Flow control; all unused when QoS::Wait == None.
-  size_t depth_ = 0;
-  size_t pending_ = 0;  // samples written since the last ack barrier
-  QoS::Wait wait_ = QoS::Wait::None;
-  std::chrono::nanoseconds wait_timeout_{0};
-  bool warned_timeout_ = false;
-  std::mutex wait_mtx_;
+  struct Impl;
+  static WriteStatus write_payload(Impl& w, const uint8_t* payload, size_t size);
+  std::shared_ptr<Impl> impl_;
 };
 
 class Reader {

@@ -156,6 +156,10 @@ struct GraphExecutor::Impl {
         }
       });
     }
+
+    void discard() override {
+      reader->take([](const uint8_t*, size_t, const dds_sample_info_t&) {});
+    }
   };
 
   struct NodeEntry {

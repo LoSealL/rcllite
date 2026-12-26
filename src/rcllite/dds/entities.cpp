@@ -8,8 +8,11 @@
 #include <mutex>
 #include <sstream>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #include "rcllite/dds/raw_serdata.hpp"
+#include "rcllite/dispatch_context.hpp"
 #include "rcllite/exception.hpp"
 #include "rcllite/logging.hpp"
 
@@ -219,9 +222,78 @@ Participant::~Participant() {
   }
 }
 
+struct Writer::Impl {
+  std::string topic;  // DDS name, for diagnostics
+  dds_entity_t wr = DDS_RETCODE_ERROR;
+  struct ddsi_sertype* sertype = nullptr;  // owned by the topic
+  // Flow control; all unused when QoS::Wait == None.
+  size_t depth = 0;
+  size_t pending = 0;  // samples written since the last ack barrier
+  QoS::Wait wait = QoS::Wait::None;
+  std::chrono::nanoseconds wait_timeout{0};
+  bool warned_timeout = false;
+  std::mutex wait_mtx;
+
+  ~Impl() {
+    if (wr >= 0) {
+      dds_delete(wr);
+    }
+  }
+};
+
+WriteStatus Writer::write_payload(Impl& w, const uint8_t* payload, size_t size) {
+  // Flow control: a full window blocks until acked; the lock keeps it exact.
+  std::unique_lock<std::mutex> lock(w.wait_mtx, std::defer_lock);
+  if (w.wait != QoS::Wait::None) {
+    lock.lock();
+    if (w.pending >= w.depth) {
+      const dds_duration_t timeout =
+          w.wait == QoS::Wait::Forever
+              ? DDS_INFINITY
+              : static_cast<dds_duration_t>(w.wait_timeout.count());
+      const dds_return_t rc = dds_wait_for_acks(w.wr, timeout);
+      if (rc == DDS_RETCODE_TIMEOUT) {
+        if (!w.warned_timeout) {
+          w.warned_timeout = true;
+          RCLLITE_LOGW(
+              "{}: wait timed out after {} ms; sample not written (downstream "
+              "stalled?)",
+              w.topic,
+              std::chrono::duration<double, std::milli>(w.wait_timeout).count());
+        }
+        return WriteStatus::TimedOut;
+      }
+      if (rc < 0) {
+        return WriteStatus::Failed;
+      }
+      w.warned_timeout = false;
+      w.pending = 0;
+    }
+  }
+
+  struct ddsi_serdata* d = raw_serdata_from_blob(w.sertype, payload, size);
+  if (d == nullptr) {
+    return WriteStatus::Failed;
+  }
+  // Ownership contract: dds_writecdr consumes one reference on all paths
+  // through the write implementation (see dds_writecdr_impl_common in
+  // CycloneDDS); the early validation failures it can return without
+  // consuming cannot occur for our writers (valid handle, no content
+  // filters).  Do NOT unref on failure — that would double-free.
+  if (dds_writecdr(w.wr, d) != DDS_RETCODE_OK) {
+    return WriteStatus::Failed;
+  }
+  if (w.wait != QoS::Wait::None) {
+    ++w.pending;
+  }
+  return WriteStatus::Ok;
+}
+
 Writer::Writer(dds_entity_t participant, dds_entity_t dds_publisher,
                const std::string& topic, const std::string& type_name, const QoS& qos)
-    : topic_(topic) {
+    : impl_(std::make_shared<Impl>()) {
+  Impl& w = *impl_;
+  w.topic = topic;
   if (qos.max_samples > 0) {
     throw Error(vila::InvalidArguments(
         "max_samples/refuse_when_full is reader-only (topic {})", topic));
@@ -233,84 +305,55 @@ Writer::Writer(dds_entity_t participant, dds_entity_t dds_publisher,
       throw Error(vila::InvalidArguments(
           "wait needs a reliable keep-last writer with depth > 0 (topic {})", topic));
     }
-    wait_ = qos.wait;
-    wait_timeout_ = qos.wait_timeout;
-    depth_ = qos.depth;
+    w.wait = qos.wait;
+    w.wait_timeout = qos.wait_timeout;
+    w.depth = qos.depth;
   }
-  sertype_ = create_raw_sertype(type_name.c_str());
-  if (sertype_ == nullptr) {
+  w.sertype = create_raw_sertype(type_name.c_str());
+  if (w.sertype == nullptr) {
     throw Error(vila::InternalError("failed to create sertype for {}", type_name));
   }
   dds_qos_t* q = make_dds_qos(qos);
   const dds_entity_t tp = dds_create_topic_sertype(
-      participant, topic.c_str(), &sertype_, nullptr, nullptr, nullptr);
+      participant, topic.c_str(), &w.sertype, nullptr, nullptr, nullptr);
   if (tp < 0) {
     dds_delete_qos(q);
     throw Error(vila::InternalError("dds_create_topic_sertype failed for {}", topic));
   }
-  wr_ = dds_create_writer(dds_publisher, tp, q, nullptr);
+  w.wr = dds_create_writer(dds_publisher, tp, q, nullptr);
   dds_delete_qos(q);
-  if (wr_ < 0) {
+  if (w.wr < 0) {
     throw Error(vila::InternalError("dds_create_writer failed for {}", topic));
   }
 }
 
-Writer::~Writer() {
-  if (wr_ >= 0) {
-    dds_delete(wr_);
-  }
-}
+Writer::~Writer() = default;
 
 WriteStatus Writer::write(const uint8_t* payload, size_t size) {
-  // Flow control: a full window blocks until acked; the lock keeps it exact.
-  std::unique_lock<std::mutex> lock(wait_mtx_, std::defer_lock);
-  if (wait_ != QoS::Wait::None) {
-    lock.lock();
-    if (pending_ >= depth_) {
-      const dds_duration_t timeout =
-          wait_ == QoS::Wait::Forever
-              ? DDS_INFINITY
-              : static_cast<dds_duration_t>(wait_timeout_.count());
-      const dds_return_t rc = dds_wait_for_acks(wr_, timeout);
-      if (rc == DDS_RETCODE_TIMEOUT) {
-        if (!warned_timeout_) {
-          warned_timeout_ = true;
-          RCLLITE_LOGW(
-              "{}: wait timed out after {} ms; sample not written (downstream "
-              "stalled?)",
-              topic_, std::chrono::duration<double, std::milli>(wait_timeout_).count());
-        }
-        return WriteStatus::TimedOut;
-      }
-      if (rc < 0) {
-        return WriteStatus::Failed;
-      }
-      warned_timeout_ = false;
-      pending_ = 0;
-    }
+  if (detail::in_executor_dispatch()) {
+    std::shared_ptr<Impl> w = impl_;
+    detail::DeferredPayload copy = detail::copy_deferred_payload(payload, size);
+    detail::post_deferred_write(
+        std::move(copy), [w = std::move(w)](const uint8_t* data, size_t len) {
+          const WriteStatus status = write_payload(*w, data, len);
+          if (status == WriteStatus::Failed) {
+            RCLLITE_LOGE("deferred publish failed on {}", w->topic);
+          } else if (status == WriteStatus::TimedOut) {
+            RCLLITE_LOGW("deferred publish timed out on {}", w->topic);
+          }
+        });
+    return WriteStatus::Ok;
   }
+  return write_payload(*impl_, payload, size);
+}
 
-  struct ddsi_serdata* d = raw_serdata_from_blob(sertype_, payload, size);
-  if (d == nullptr) {
-    return WriteStatus::Failed;
-  }
-  // Ownership contract: dds_writecdr consumes one reference on all paths
-  // through the write implementation (see dds_writecdr_impl_common in
-  // CycloneDDS); the early validation failures it can return without
-  // consuming cannot occur for our writers (valid handle, no content
-  // filters).  Do NOT unref on failure — that would double-free.
-  if (dds_writecdr(wr_, d) != DDS_RETCODE_OK) {
-    return WriteStatus::Failed;
-  }
-  if (wait_ != QoS::Wait::None) {
-    ++pending_;
-  }
-  return WriteStatus::Ok;
+WriteStatus Writer::write_direct(const uint8_t* payload, size_t size) {
+  return write_payload(*impl_, payload, size);
 }
 
 size_t Writer::reader_count() const {
   dds_publication_matched_status_t st;
-  if (dds_get_publication_matched_status(wr_, &st) < 0) {
+  if (dds_get_publication_matched_status(impl_->wr, &st) < 0) {
     return 0;
   }
   return static_cast<size_t>(st.current_count);
