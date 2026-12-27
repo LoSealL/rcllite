@@ -25,7 +25,7 @@ Example:
     False
 """
 
-from .executor import GraphExecutor
+from .executor import GraphExecutor, registered_node_classes
 from .graph import GraphMonitor
 from .messages import (
     CameraInfo,
@@ -66,4 +66,5 @@ __all__ = [
     "TransformStamped",
     "__version__",
     "init_dds",
+    "registered_node_classes",
 ]
