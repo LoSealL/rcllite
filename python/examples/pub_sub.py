@@ -20,10 +20,20 @@ For an all-TCP topology add e.g. --port 7606 --peer 127.0.0.1:7601.
 """
 
 import argparse
+import math
 import threading
 import time
 
 import pyrcllite
+
+
+def _positive_rate(value: str) -> float:
+    """argparse type for --rate: a publish rate in Hz, strictly positive."""
+    rate = float(value)
+    # nan is not a positive rate either, and it would crash time.sleep below
+    if rate <= 0.0 or math.isnan(rate):
+        raise argparse.ArgumentTypeError(f"must be a positive rate in Hz (got {value})")
+    return rate
 
 
 def parse_args() -> argparse.Namespace:
@@ -36,7 +46,9 @@ def parse_args() -> argparse.Namespace:
         default=6.0,
         help="seconds to stream before the latch demo",
     )
-    parser.add_argument("--rate", type=float, default=2.0, help="publish rate [Hz]")
+    parser.add_argument(
+        "--rate", type=_positive_rate, default=2.0, help="publish rate [Hz]"
+    )
     parser.add_argument("--topic", default="/py_pubsub", help="ROS topic")
     parser.add_argument("--pub-only", action="store_true", help="only publish")
     parser.add_argument("--sub-only", action="store_true", help="only subscribe")

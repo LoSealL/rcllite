@@ -119,18 +119,39 @@ def _stub_pyrcllite(recorder: Recorder) -> types.ModuleType:
     return module
 
 
+def _load_example(monkeypatch, argv: tuple[str, ...]):
+    """Import the example against a fresh stub pyrcllite.
+
+    Returns the loaded module plus the Recorder that captures whatever
+    ``main()`` goes on to do — handing both back lets a test assert on the
+    recorder even when ``main()`` never returns.
+    """
+    recorder = Recorder()
+    monkeypatch.setitem(sys.modules, "pyrcllite", _stub_pyrcllite(recorder))
+    monkeypatch.setattr(sys, "argv", ["pub_sub.py", *argv])
+    spec = importlib.util.spec_from_file_location("pub_sub_example", _EXAMPLE)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module, recorder
+
+
 @pytest.fixture
-def run_example(monkeypatch):
+def load_example(monkeypatch):
+    """Return a loader: argv in, (example module, Recorder) out."""
+
+    def load(*argv: str):
+        return _load_example(monkeypatch, argv)
+
+    return load
+
+
+@pytest.fixture
+def run_example(load_example):
     """Return a runner: argv in, Recorder of what the example did out."""
 
     def run(*argv: str) -> Recorder:
-        recorder = Recorder()
-        monkeypatch.setitem(sys.modules, "pyrcllite", _stub_pyrcllite(recorder))
-        monkeypatch.setattr(sys, "argv", ["pub_sub.py", *argv])
-        spec = importlib.util.spec_from_file_location("pub_sub_example", _EXAMPLE)
-        assert spec is not None and spec.loader is not None
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module, recorder = load_example(*argv)
         module.main()
         return recorder
 
@@ -168,3 +189,33 @@ def test_pub_only_creates_no_subscription(run_example):
     assert recorder.nodes == ["py_talker"]
     assert recorder.subscriptions == []
     assert recorder.published
+
+
+@pytest.mark.parametrize("rate", ["0", "-1", "-0.5", "nan"])
+def test_non_positive_rate_is_an_argument_error(load_example, capsys, rate):
+    # issue #40: --rate 0 published one sample and then died with a
+    # ZeroDivisionError traceback, --rate -1 with a ValueError one; both must
+    # be plain argparse usage errors (exit 2) raised before anything runs.
+    module, recorder = load_example(
+        "--rate", rate, "--topic", "/t", "--duration", "0.2"
+    )
+    with pytest.raises(SystemExit) as excinfo:
+        module.main()
+
+    assert excinfo.value.code == 2  # argparse usage error, not a crash (1)
+    captured = capsys.readouterr()
+    assert "--rate" in captured.err  # the message names the offending flag
+    assert "Traceback" not in captured.err
+
+    # rejected up front: no node brought up, no writer announced, nothing sent
+    assert recorder.nodes == []
+    assert recorder.publishers == []
+    assert recorder.published == []
+    assert "published: [" not in captured.out
+
+
+def test_sub_hertz_rate_is_still_accepted(load_example):
+    # guard against over-fixing: only 0 and negatives are invalid, a slow
+    # (sub-1 Hz) or fractional rate must keep parsing
+    module, _ = load_example("--rate", "0.5")
+    assert 0.0 < module.parse_args().rate < 1.0
