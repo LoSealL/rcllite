@@ -16,7 +16,7 @@ dynamic = ["version"]
 dependencies = ["apache-tvm-ffi>=0.1.12"]
 
 [project.urls]
-Home = "https://github.com/llteco/rcl"
+Home = "https://github.com/LoSealL/rcllite"
 
 [project.optional-dependencies]
 test = ["pytest", "networkx"]
