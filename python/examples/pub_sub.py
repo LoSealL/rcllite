@@ -58,8 +58,12 @@ def parse_args() -> argparse.Namespace:
         "--rate", type=_positive_rate, default=2.0, help="publish rate [Hz]"
     )
     parser.add_argument("--topic", default="/py_pubsub", help="ROS topic")
-    parser.add_argument("--pub-only", action="store_true", help="only publish")
-    parser.add_argument("--sub-only", action="store_true", help="only subscribe")
+    # "only publish" and "only subscribe" contradict each other: together they
+    # would skip both nodes and the demo would silently do nothing and exit 0.
+    # Let argparse reject the pair as a usage error (exit 2) before anything runs.
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--pub-only", action="store_true", help="only publish")
+    mode.add_argument("--sub-only", action="store_true", help="only subscribe")
     parser.add_argument("--port", type=int, help="own TCP port (init_dds topology)")
     parser.add_argument(
         "--peer",
