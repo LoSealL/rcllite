@@ -239,6 +239,32 @@ def test_non_finite_rate_is_an_argument_error(load_example, capsys, rate):
     assert "published: [" not in captured.out
 
 
+@pytest.mark.parametrize("rate", ["abc", "1x", "", "2 Hz"])
+def test_non_numeric_rate_error_hides_internal_type_name(load_example, capsys, rate):
+    # issue #45: --rate abc died with "invalid _positive_rate value: 'abc'",
+    # i.e. argparse leaked the private type callable's name into the user
+    # facing usage error. The message must name the flag and say what a valid
+    # value is, without exposing implementation detail.
+    module, recorder = load_example(
+        "--rate", rate, "--topic", "/t", "--duration", "0.05"
+    )
+    with pytest.raises(SystemExit) as excinfo:
+        module.main()
+
+    assert excinfo.value.code == 2  # argparse usage error, not a crash (1)
+    captured = capsys.readouterr()
+    assert "--rate" in captured.err  # the message names the offending flag
+    assert "_positive_rate" not in captured.err  # no internal function name
+    assert "positive rate" in captured.err.lower()  # says what is expected
+    assert "Traceback" not in captured.err
+
+    # rejected up front: no node brought up, no writer announced, nothing sent
+    assert recorder.nodes == []
+    assert recorder.publishers == []
+    assert recorder.published == []
+    assert "published: [" not in captured.out
+
+
 def test_sub_hertz_rate_is_still_accepted(load_example):
     # guard against over-fixing: only 0 and negatives are invalid, a slow
     # (sub-1 Hz) or fractional rate must keep parsing

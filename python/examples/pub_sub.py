@@ -29,7 +29,14 @@ import pyrcllite
 
 def _positive_rate(value: str) -> float:
     """argparse type for --rate: a publish rate in Hz, strictly positive."""
-    rate = float(value)
+    try:
+        rate = float(value)
+    except ValueError:
+        # let argparse report what a valid value is instead of leaking this
+        # function's name ("invalid _positive_rate value: 'abc'")
+        raise argparse.ArgumentTypeError(
+            f"must be a positive rate in Hz (got {value!r})"
+        ) from None
     # non-finite rates are no positive rates either: inf would turn the
     # time.sleep below into sleep(0) (busy loop), nan would crash it
     if not math.isfinite(rate) or rate <= 0.0:
