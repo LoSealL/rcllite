@@ -214,6 +214,31 @@ def test_non_positive_rate_is_an_argument_error(load_example, capsys, rate):
     assert "published: [" not in captured.out
 
 
+@pytest.mark.parametrize("rate", ["inf", "-inf"])
+def test_non_finite_rate_is_an_argument_error(load_example, capsys, rate):
+    # issue #44: --rate inf passed the positivity check, and time.sleep(1.0/inf)
+    # is sleep(0) -- the publish loop degenerated into a busy loop that pushed
+    # thousands of samples in a tenth of a second. -inf was already caught by
+    # the <= 0 branch; it stays here as a guard. "--rate=<value>" is used
+    # because a bare "-inf" argv token would be taken for an option by argparse.
+    module, recorder = load_example(
+        f"--rate={rate}", "--topic", "/t", "--duration", "0.05"
+    )
+    with pytest.raises(SystemExit) as excinfo:
+        module.main()
+
+    assert excinfo.value.code == 2  # argparse usage error, not a crash (1)
+    captured = capsys.readouterr()
+    assert "--rate" in captured.err  # the message names the offending flag
+    assert "Traceback" not in captured.err
+
+    # rejected up front: no node brought up, no writer announced, nothing sent
+    assert recorder.nodes == []
+    assert recorder.publishers == []
+    assert recorder.published == []
+    assert "published: [" not in captured.out
+
+
 def test_sub_hertz_rate_is_still_accepted(load_example):
     # guard against over-fixing: only 0 and negatives are invalid, a slow
     # (sub-1 Hz) or fractional rate must keep parsing
