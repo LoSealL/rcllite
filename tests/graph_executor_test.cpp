@@ -15,14 +15,19 @@
 #include <stdexcept>
 #include <chrono>
 #include <memory>
+#include <mutex>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "mock/mock_ddsc.h"
+#include "rcllite/logging.hpp"
 #include "rcllite/node_registry.hpp"
 #include "rcllite/rcllite.hpp"
 #include "rcllite_types/rcl_interfaces/parameter.hpp"
+#include "spdlog/sinks/base_sink.h"
+#include "spdlog/spdlog.h"
 
 namespace {
 
@@ -293,6 +298,16 @@ class ThrowingInitNode : public rcl::Node {
 
 RCLLITE_REGISTER_NODE(ThrowingInitNode);
 
+// Same, but with something that is not a std::exception (the catch-all arm).
+class ThrowingUnknownInitNode : public rcl::Node {
+ public:
+  ThrowingUnknownInitNode(const std::string& name, const std::string& ns)
+      : rcl::Node(name, ns) {}
+  void on_init() override { throw 42; }  // NOLINT: deliberately not a std::exception
+};
+
+RCLLITE_REGISTER_NODE(ThrowingUnknownInitNode);
+
 /// Poll fn every 2 ms until true or the deadline.
 bool wait_for(const std::function<bool()>& fn, double seconds) {
   const auto deadline =
@@ -414,5 +429,115 @@ TEST_F(GraphExecutorTest, OnInitThrowUnwindsTheGraph) {
   EXPECT_THROW(rcl::GraphExecutor(R"({"deinit_drain": 0.0, "nodes": [
       {"name": "boom", "class": "ThrowingInitNode"}]})"),
                rcl::Error);
+}
+
+// --- on_init failure must reach the log, not only the exception ---------------
+
+/// Every rcllite record goes through vila's nested "vila.rcllite" logger, and
+/// that logger is a plain spdlog logger in the global registry -- so a test
+/// can attach its own sink and observe exactly what was logged.
+class RecordingSink final : public spdlog::sinks::base_sink<std::mutex> {
+ public:
+  struct Record {
+    spdlog::level::level_enum level;
+    std::string text;
+  };
+
+  std::vector<Record> snapshot() const {
+    std::lock_guard<std::mutex> lock(mtx_);
+    return records_;
+  }
+
+ protected:
+  void sink_it_(const spdlog::details::log_msg& msg) override {
+    std::lock_guard<std::mutex> lock(mtx_);
+    records_.push_back(
+        Record{msg.level, std::string(msg.payload.data(), msg.payload.size())});
+  }
+  void flush_() override {}
+
+ private:
+  mutable std::mutex mtx_;
+  std::vector<Record> records_;
+};
+
+/// rcl::Error::what() only carries the vila status CODE; the formatted message
+/// lives in the status, reachable through operator<<.
+std::string describe(const rcl::Error& e) {
+  std::ostringstream os;
+  os << e.status();
+  return os.str();
+}
+
+/// Attaches a RecordingSink to every logger in spdlog's registry for the
+/// lifetime of the object; the logger rcllite logs through may be nested under
+/// any root name, so we do not hard-code one.
+class LogCapture {
+ public:
+  LogCapture() {
+    rcl::logger();  // create and register the nested logger before capturing
+    sink_ = std::make_shared<RecordingSink>();
+    spdlog::apply_all([this](const std::shared_ptr<spdlog::logger>& lg) {
+      lg->sinks().push_back(sink_);
+    });
+  }
+
+  ~LogCapture() {
+    spdlog::apply_all([this](const std::shared_ptr<spdlog::logger>& lg) {
+      auto& sinks = lg->sinks();
+      sinks.erase(std::remove(sinks.begin(), sinks.end(), sink_), sinks.end());
+    });
+  }
+
+  LogCapture(const LogCapture&) = delete;
+  LogCapture& operator=(const LogCapture&) = delete;
+
+  /// True when an ERROR-level record containing `needle` was logged.
+  bool has_error_containing(const std::string& needle) const {
+    for (const RecordingSink::Record& record : sink_->snapshot()) {
+      if (record.level == spdlog::level::err &&
+          record.text.find(needle) != std::string::npos) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+ private:
+  std::shared_ptr<RecordingSink> sink_;
+};
+
+TEST_F(GraphExecutorTest, OnInitFailureIsLoggedBeforeItUnwinds) {
+  LogCapture logs;
+  std::string reported;
+  try {
+    rcl::GraphExecutor exec(R"({"deinit_drain": 0.0, "nodes": [
+        {"name": "boom", "class": "ThrowingInitNode"}]})");
+    FAIL() << "the constructor should have thrown";
+  } catch (const rcl::Error& e) {
+    reported = describe(e);
+  }
+  // The exception still reaches the caller ...
+  EXPECT_NE(reported.find("on_init threw"), std::string::npos);
+  // ... and the same failure is already on the log.  Unwinding can park in DDS
+  // teardown, and then the log line is all an operator ever gets to see.
+  EXPECT_TRUE(logs.has_error_containing("on_init threw"));
+  EXPECT_TRUE(logs.has_error_containing("/boom"));
+  EXPECT_TRUE(logs.has_error_containing("boom"));
+}
+
+TEST_F(GraphExecutorTest, UnknownOnInitFailureIsLoggedBeforeItUnwinds) {
+  LogCapture logs;
+  std::string reported;
+  try {
+    rcl::GraphExecutor exec(R"({"deinit_drain": 0.0, "nodes": [
+        {"name": "weird", "class": "ThrowingUnknownInitNode"}]})");
+    FAIL() << "the constructor should have thrown";
+  } catch (const rcl::Error& e) {
+    reported = describe(e);
+  }
+  EXPECT_NE(reported.find("on_init threw unknown exception"), std::string::npos);
+  EXPECT_TRUE(logs.has_error_containing("on_init threw unknown exception"));
+  EXPECT_TRUE(logs.has_error_containing("/weird"));
 }
 }  // namespace

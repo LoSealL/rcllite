@@ -50,6 +50,15 @@ struct QoS {
   /// calibration, model paths) must stay keep-last for late joiners.  Pair
   /// with `wait_for`, never `wait_forever`, and expect a stalled consumer to
   /// hold up the whole DDS connection, not just this topic.
+  ///
+  /// A full reader also breaks TEARDOWN, not just flow: CycloneDDS retries a
+  /// rejected delivery while holding the delivering writer's reader-array
+  /// lock, and deleting that writer needs the same lock -- so the deletion of
+  /// a reliable writer in this process cannot complete while one of its
+  /// readers is full, and any destructor chain that closes writers (a
+  /// GraphExecutor unwinding an on_init failure, for one) can park forever.
+  /// Teardown must therefore discard/drain such readers before closing the
+  /// writers that feed them.
   QoS& refuse_when_full(size_t n) {
     // KeepAll is what makes the rhc enforce max_samples instead of
     // overwriting (depth only exists for KeepLast).

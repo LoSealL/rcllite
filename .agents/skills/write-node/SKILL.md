@@ -98,6 +98,15 @@ spinner.join();
 `rmw_qos_profile_default/sensor_data/parameters/parameter_events/services` 一致。
 deadline / lifespan / liveliness 未实现。
 
+`refuse_when_full(n)` 是 reader 侧的有界盒（keep-all + resource limits）：满了
+就拒收、不 ack，配对的 `wait_for()` publisher 因此停住而不是被覆盖。只用于连续
+流；一次性 latch（done / 标定 / 模型路径）必须保持 keep-last，否则后加入者拿不到
+样本。**满了的 reader 不只拖住连接，还会让同进程 reliable writer 的删除无法完成**
+——CycloneDDS 在重试被拒投递时一直握着该 writer 的 reader-array 锁，而删除这个
+writer 也要同一把锁；于是任何在 teardown 里关 writer 的析构链（例如 GraphExecutor
+因 `on_init` 抛异常而展开）都可能永久卡住。**teardown 必须先丢弃 / 排空这类
+reader，再关喂它的 writer。**
+
 ## 行为节点类与拓扑执行（graph 模式）
 
 需要多个节点协作、或想被 `GraphExecutor`（含 Python 侧 `pyrcllite.GraphExecutor`）
@@ -189,8 +198,10 @@ RCLLITE_REGISTER_NODE(NodeB);
 语义（以 `src/rcllite/graph_executor.cpp` 为准）：
 
 - `on_init`：跑在构造 `GraphExecutor` 的线程上，每节点一次、按拓扑序；早于
-  发布线程启动、也早于图被标记 active。抛异常 → 放行被 park 的工作线程、
-  取消 executor，构造函数抛 `rcl::Error`（整图展开）。
+  发布线程启动、也早于图被标记 active。抛异常 → **先打一条 `RCLLITE_LOGE`**、
+  再放行被 park 的工作线程、取消 executor，构造函数抛 `rcl::Error`（整图展开）。
+  先打日志是因为展开途中可能卡在 DDS teardown（见下面线程模型里的
+  `refuse_when_full` 一条），那时日志是原始错误唯一的痕迹。
 - `on_deinit`：跑在独立线程上（**不是** spin 线程，spin 仍在派发回调，故要与
   在途回调并发对待）；抛异常只打日志，该节点仍算完成、图继续收尾。
 - 两个钩子默认空实现。从不调 `mark_batch_finished()` 的节点永不收尾，它的下游
@@ -231,6 +242,12 @@ RCLLITE_REGISTER_NODE(NodeB);
 - 服务应答走 `write_direct`，仍在 spin 线程同步写。
 - `~Executor` 不派发回调：只丢弃 reader 收到的样本，直到挂起写排空后 join
   写线程（挂起写会被写完，不是丢弃；但 teardown 会等到写线程空闲）。
+- 析构顺序上 writer 先于 reader 消失：`GraphExecutor` 的 `nodes` 向量（裸
+  publisher 持有 `dds::Writer`）在 `Executor`（持有节点、节点持有订阅）之前
+  析构，所以 **reader 的 `discard()`/删除一定晚于 writer 的 `dds_delete`**。
+  只要有一个 `refuse_when_full` reader 还是满的，同进程 reliable writer 的删除
+  就完不成（见上面 QoS 一节），析构链会永久停住——teardown 必须先自己丢弃 /
+  排空这类 reader。
 - 订阅回调：`const T&` 的引用只在回调期间有效，要留存就拷贝，或改用
   `std::shared_ptr<const T>` 回调（留存只加引用计数）。`const T&` 回调的样本
   反序列化进订阅复用的 scratch，手写消息类型的 `deserialize` 必须给每个字段

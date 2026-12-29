@@ -164,6 +164,21 @@ rcllite_cc_test(
     ],
 )
 
+# Issue #50 repro: on_init failure while a refuse_when_full reader is full.
+# The writer deletion cannot complete, so the process cannot unwind -- the
+# test reports and hard-exits instead of hanging the run.
+rcllite_cc_test(
+    name = "teardown_hang_e2e_test",
+    size = "large",
+    srcs = ["teardown_hang_e2e_test.cpp"],
+    tags = ["manual"],
+    deps = [
+        "//msg:rcl_interfaces",
+        "//src/rcllite",
+        "@com_google_googletest//:gtest_main",
+    ],
+)
+
 # --- pyrcllite generated types -----------------------------------------------
 
 # python/pyrcllite/_types.py is committed but generated: tools/msg_codegen.py
