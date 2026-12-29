@@ -191,6 +191,39 @@ def test_pub_only_creates_no_subscription(run_example):
     assert recorder.published
 
 
+def test_pub_only_with_sub_only_is_an_argument_error(load_example, capsys):
+    # issue #46: --sub-only --pub-only cancelled each other out -- both nodes
+    # were skipped, so the demo silently neither published nor subscribed and
+    # still exited 0. The two switches are mutually exclusive: that has to be
+    # a plain argparse usage error (exit 2) raised before anything runs.
+    module, recorder = load_example(
+        "--sub-only",
+        "--pub-only",
+        "--topic",
+        "/both",
+        "--duration",
+        "0.2",
+        "--rate",
+        "5",
+    )
+    with pytest.raises(SystemExit) as excinfo:
+        module.main()
+
+    assert excinfo.value.code == 2  # argparse usage error, not a silent 0
+    captured = capsys.readouterr()
+    assert "--sub-only" in captured.err  # the message names both switches
+    assert "--pub-only" in captured.err
+    assert "Traceback" not in captured.err
+
+    # rejected up front: no node brought up, no endpoint announced, nothing sent
+    assert recorder.nodes == []
+    assert recorder.publishers == []
+    assert recorder.subscriptions == []
+    assert recorder.published == []
+    assert "published: [" not in captured.out
+    assert "done: published" not in captured.out
+
+
 @pytest.mark.parametrize("rate", ["0", "-1", "-0.5", "nan"])
 def test_non_positive_rate_is_an_argument_error(load_example, capsys, rate):
     # issue #40: --rate 0 published one sample and then died with a
