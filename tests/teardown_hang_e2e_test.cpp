@@ -22,8 +22,10 @@
 // return.  With an unbounded reliability max_blocking_time the write never
 // returns; rcllite caps it at 1 s (`src/rcllite/dds/entities.cpp`), so the
 // write gives up, `publish` fails and teardown completes.
-// `bazel/cyclonedds/local-fastpath-unlock.patch` additionally keeps that retry
-// from pinning the writer's `rdary_lock`.
+// That retry still holds the writer's `rdary_lock` for the whole window
+// (upstream behaviour; rcllite carries no patch for it), so closing a writer
+// or removing a reader can stall for up to that second -- bounded, not a
+// deadlock.
 //
 // Two tests, in this order:
 //
