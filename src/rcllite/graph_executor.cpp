@@ -406,10 +406,16 @@ struct GraphExecutor::Impl {
       try {
         entry.node->on_init();
       } catch (const std::exception& e) {
+        // Log BEFORE unwinding: tearing the graph down can park inside DDS (a
+        // full refuse_when_full reader holds up the deletion of a reliable
+        // writer in this process), and then this line is the only trace of the
+        // original failure an operator ever gets.
+        RCLLITE_LOGE("graph_executor: {}: on_init threw: {}", fq, e.what());
         set_gate(GateBroken);
         executor.cancel();
         throw Error(InternalError("{}: on_init threw: {}", fq, e.what()));
       } catch (...) {
+        RCLLITE_LOGE("graph_executor: {}: on_init threw unknown exception", fq);
         set_gate(GateBroken);
         executor.cancel();
         throw Error(InternalError("{}: on_init threw unknown exception", fq));

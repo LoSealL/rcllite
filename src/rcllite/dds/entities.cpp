@@ -149,6 +149,12 @@ std::string tcp_config_xml(uint16_t port, const std::vector<std::string>& peers,
 dds_qos_t* make_dds_qos(const QoS& qos) {
   dds_qos_t* q = base_dds_qos();
   const dds_duration_t inf = DDS_INFINITY;
+  // Bounded on purpose (CycloneDDS' own default is 100 ms): a delivery
+  // rejected by a full reader is retried inside dds_write, and that call
+  // holds the writer entity's mutex -- an unbounded wait would keep
+  // dds_delete (and with it any teardown closing writers) parked forever.
+  // After the cap the write fails and the sample is dropped instead.
+  const dds_duration_t max_blocking_time = DDS_MSECS(1000);
   dds_qset_history(q,
                    qos.history == QoS::History::KeepAll ? DDS_HISTORY_KEEP_ALL
                                                         : DDS_HISTORY_KEEP_LAST,
@@ -157,7 +163,7 @@ dds_qos_t* make_dds_qos(const QoS& qos) {
                        qos.reliability == QoS::Reliability::Reliable
                            ? DDS_RELIABILITY_RELIABLE
                            : DDS_RELIABILITY_BEST_EFFORT,
-                       inf);
+                       max_blocking_time);
   dds_qset_durability(q, qos.durability == QoS::Durability::TransientLocal
                              ? DDS_DURABILITY_TRANSIENT_LOCAL
                              : DDS_DURABILITY_VOLATILE);

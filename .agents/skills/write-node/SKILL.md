@@ -98,6 +98,33 @@ spinner.join();
 `rmw_qos_profile_default/sensor_data/parameters/parameter_events/services` 一致。
 deadline / lifespan / liveliness 未实现。
 
+`refuse_when_full(n)` 是 reader 侧的有界盒（keep-all + resource limits）：满了
+就拒收、不 ack，配对的 `wait_for()` publisher 因此停住而不是被覆盖。只用于连续
+流；一次性 latch（done / 标定 / 模型路径）必须保持 keep-last，否则后加入者拿不到
+样本。**满了的 reader 最多让每次写阻塞 1 s**：rcllite 把 reliability 的
+`max_blocking_time` 固定封顶 1 s（`make_dds_qos`，`src/rcllite/dds/entities.cpp`），
+本地（同进程）reader 满时投递最多重试约 1 s，到点 `dds_writecdr` 失败——
+`publish` **抛 `rcl::Error`**、样本不写入（不是返回 false；回调里的延迟写只在
+写线程打日志）。`wait_for()` / `wait_forever()` 的 ack 流控（`dds_wait_for_acks`）
+不受这个上限影响。这个上限同时保住了 teardown：重试发生在写调用内部，而写调用
+握着 writer 实体，没有上限时任何在 teardown 里关 writer 的析构链（例如
+GraphExecutor 因 `on_init` 抛异常而展开）都会一直等到 reader 被排空。
+**teardown 仍应先丢弃 / 排空这类 reader，再关喂它的 writer**，这样收尾不必
+等那 1 s。
+
+**剩余的有界隐患（已知限制）**：在那 ≤1 s 的重试窗口内，本地投递线程同时持有
+writer 实体（pin + `e->m_mutex`）与该 writer 的 `rdary_lock`，因此 teardown 关
+writer / 摘除 reader 最多会被拖住约 1 s（有界，不再是死锁）。CycloneDDS 的
+remote 路径每次重试都会放锁，local 路径不会——这是上游行为，rcllite 未打 patch。
+
+**决策记录（issue #50）**：曾评估给 CycloneDDS 打 patch（让 local 失败回调像
+remote 那样放锁 + 返回 `TRY_AGAIN`），隔离验证的结论是 **patch 单独不足以解除
+teardown 卡死**——真正的第一道阻塞是 `dds_writecdr` 期间持有的 writer 实体锁，
+teardown 卡在 `dds_delete_impl_pinned` 抢 `e->m_mutex`，根本没走到
+`dds_writer_close` / `local_reader_ary_setinvalid`；而 **1 s 上限单独即可解除**。
+因此**不保留 patch**（避免每次投递被拒都重启整个 fastpath 的开销与长期 patch
+维护成本）。
+
 ## 行为节点类与拓扑执行（graph 模式）
 
 需要多个节点协作、或想被 `GraphExecutor`（含 Python 侧 `pyrcllite.GraphExecutor`）
@@ -189,8 +216,10 @@ RCLLITE_REGISTER_NODE(NodeB);
 语义（以 `src/rcllite/graph_executor.cpp` 为准）：
 
 - `on_init`：跑在构造 `GraphExecutor` 的线程上，每节点一次、按拓扑序；早于
-  发布线程启动、也早于图被标记 active。抛异常 → 放行被 park 的工作线程、
-  取消 executor，构造函数抛 `rcl::Error`（整图展开）。
+  发布线程启动、也早于图被标记 active。抛异常 → **先打一条 `RCLLITE_LOGE`**、
+  再放行被 park 的工作线程、取消 executor，构造函数抛 `rcl::Error`（整图展开）。
+  先打日志是因为展开途中仍可能在 DDS teardown 上等（每个卡住的写最多 1 s，见
+  下面线程模型里的 `refuse_when_full` 一条），日志是原始错误最可靠的痕迹。
 - `on_deinit`：跑在独立线程上（**不是** spin 线程，spin 仍在派发回调，故要与
   在途回调并发对待）；抛异常只打日志，该节点仍算完成、图继续收尾。
 - 两个钩子默认空实现。从不调 `mark_batch_finished()` 的节点永不收尾，它的下游
@@ -231,6 +260,15 @@ RCLLITE_REGISTER_NODE(NodeB);
 - 服务应答走 `write_direct`，仍在 spin 线程同步写。
 - `~Executor` 不派发回调：只丢弃 reader 收到的样本，直到挂起写排空后 join
   写线程（挂起写会被写完，不是丢弃；但 teardown 会等到写线程空闲）。
+- 析构顺序上 writer 先于 reader 消失：`GraphExecutor` 的 `nodes` 向量（裸
+  publisher 持有 `dds::Writer`）在 `Executor`（持有节点、节点持有订阅）之前
+  析构，所以 **reader 的 `discard()`/删除一定晚于 writer 的 `dds_delete`**。
+  还有 `refuse_when_full` reader 满着时，同进程 reliable writer 的删除要等在途
+  写返回（写调用握着 writer 实体，见上面 QoS 一节）——上限 1 s，析构链不会永久
+  停住；teardown 先自己丢弃 / 排空这类 reader 就连这 1 s 也不用等。注意这
+  ≤1 s 的重试窗口里，在途写同时钉住该 writer 的 `rdary_lock`（上游 local 路径
+  的行为，rcllite 未打 patch），所以关 writer / 摘除 reader 最多被拖住约 1 s
+  ——有界等待，不是死锁。
 - 订阅回调：`const T&` 的引用只在回调期间有效，要留存就拷贝，或改用
   `std::shared_ptr<const T>` 回调（留存只加引用计数）。`const T&` 回调的样本
   反序列化进订阅复用的 scratch，手写消息类型的 `deserialize` 必须给每个字段
