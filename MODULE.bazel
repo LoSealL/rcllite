@@ -34,8 +34,6 @@ use_repo(tvm_ffi_ext, "tvm_ffi")
 # Upstream has no Bazel support; fetch the sources with new_git_repository
 # (via use_repo_rule) and compile them from //bazel/cyclonedds:ddsc.
 # The build_file only exports filegroups of the upstream tree.
-# `patches` carries our local delivery fastpath fix (see the patch header);
-# re-check it whenever the pin moves.
 new_git_repository = use_repo_rule(
     "@bazel_tools//tools/build_defs/repo:git.bzl",
     "new_git_repository",
@@ -45,8 +43,6 @@ new_git_repository(
     name = "cyclonedds",
     build_file = "//bazel/cyclonedds:cyclonedds.BUILD",
     commit = "1be07de395e4ddf969db2b90328cdf4fb73e9a64",  # tag 0.10.4
-    patch_args = ["-p1"],
-    patches = ["//bazel/cyclonedds:local-fastpath-unlock.patch"],
     remote = "https://github.com/eclipse-cyclonedds/cyclonedds.git",
 )
 
