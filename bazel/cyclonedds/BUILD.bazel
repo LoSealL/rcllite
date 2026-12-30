@@ -10,7 +10,10 @@ load("@rules_cc//cc:defs.bzl", "cc_library")
 
 package(default_visibility = ["//visibility:public"])
 
-exports_files(["cyclonedds.BUILD"])
+exports_files([
+    "cyclonedds.BUILD",
+    "local-fastpath-unlock.patch",  # applied to @cyclonedds by MODULE.bazel
+])
 
 # The four cmake-generated public headers (config/features/version/export),
 # addressable as "dds/xxx.h".
