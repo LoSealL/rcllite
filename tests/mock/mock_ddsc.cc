@@ -42,6 +42,7 @@ struct QosState {
   dds_reliability_kind_t reliability = DDS_RELIABILITY_RELIABLE;
   dds_durability_kind_t durability = DDS_DURABILITY_VOLATILE;
   int32_t max_samples = DDS_LENGTH_UNLIMITED;
+  dds_duration_t max_blocking_time = DDS_INFINITY;
 };
 
 struct ReaderState {
@@ -86,7 +87,8 @@ dds_entity_t last_readcond_h = 0;
 dds_entity_t alloc_handle() { return next_handle++; }
 
 QosView snapshot(const QosState& s) {
-  return QosView{s.history, s.depth, s.reliability, s.durability, s.max_samples};
+  return QosView{s.history,    s.depth,       s.reliability,
+                 s.durability, s.max_samples, s.max_blocking_time};
 }
 
 // Reader owning a read-condition (conditions are created per reader).
@@ -201,9 +203,10 @@ void dds_qset_history(dds_qos_t* __restrict qos, dds_history_kind_t kind,
 
 void dds_qset_reliability(dds_qos_t* __restrict qos, dds_reliability_kind_t kind,
                           dds_duration_t max_blocking_time) {
-  (void)max_blocking_time;
   std::lock_guard<std::mutex> lock(mock_dds::internal::mtx);
-  mock_dds::internal::qos_state[qos_key(qos)].reliability = kind;
+  auto& s = mock_dds::internal::qos_state[qos_key(qos)];
+  s.reliability = kind;
+  s.max_blocking_time = max_blocking_time;
 }
 
 void dds_qset_durability(dds_qos_t* __restrict qos, dds_durability_kind_t kind) {

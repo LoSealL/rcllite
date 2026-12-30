@@ -16,26 +16,25 @@
 //     sample;
 //   * "boom" sleeps, then throws from on_init.
 //
-// The feeder's next local delivery is rejected, and CycloneDDS retries it in
-// `local_on_delivery_failure_fastpath` -- which never releases the delivering
-// writer's `rdary_lock` and never gives up (rcllite sets the reliability
-// max_blocking_time to infinity).  Deleting that writer needs the very same
-// lock (`local_reader_ary_setinvalid` inside `delete_writer_nolinger_locked`),
-// so the writer close -- and with it the whole destructor chain -- cannot
-// complete.  This is what `dds_writer_close` waits on in
-// `while (wr->m_wr != NULL) ddsrt_cond_wait`.
+// The feeder's next local delivery is rejected, and CycloneDDS retries it
+// inside `dds_writecdr` -- a call that holds the writer entity, so closing
+// that writer (and with it the whole destructor chain) waits for the write to
+// return.  With an unbounded reliability max_blocking_time the write never
+// returns; rcllite caps it at 1 s (`src/rcllite/dds/entities.cpp`), so the
+// write gives up, `publish` fails and teardown completes.
+// `bazel/cyclonedds/local-fastpath-unlock.patch` additionally keeps that retry
+// from pinning the writer's `rdary_lock`.
 //
 // Two tests, in this order:
 //
-//   1. `DrainingTheReaderFirstUnblocksTheWriterClose` -- the candidate remedy,
-//      checked without touching rcllite's teardown: drain the bounded reader
-//      first and the same writer close returns in milliseconds.  PASSES.
+//   1. `DrainingTheReaderFirstUnblocksTheWriterClose` -- draining the bounded
+//      reader first releases the in-flight write, so the same writer close
+//      returns in milliseconds.
 //   2. `OnInitFailureTeardownReturns` -- the repro.  It asserts teardown
-//      RETURNS; today it does not, and then the process cannot unwind at all
-//      (the stuck writer deletion is what an orderly exit would need too), so
-//      the test reports on stderr and hard-exits instead of hanging the bazel
-//      test run.  FAILS until teardown drains/discards readers before it
-//      closes writers.
+//      RETURNS within 30 s after on_init threw.  Before the cap it never did,
+//      and the process could not unwind at all (the stuck writer deletion is
+//      what an orderly exit would need too), so the test reports on stderr and
+//      hard-exits instead of hanging the bazel test run.
 //
 // Control: swapping `refuse_when_full(1)` for `keep_last(1)` in FullConsumer
 // makes test 2 pass in ~2 s, so the hang is caused by the full reader and
@@ -69,7 +68,8 @@ class EndlessFeeder : public rcl::Node {
 
   ~EndlessFeeder() {
     // Only reached when teardown gets this far: stop the publisher before the
-    // writer goes away.  A parked write (the issue #50 case) never gets here.
+    // writer goes away.  A write that never returns (the issue #50 case) never
+    // gets here.
     stop_.store(true);
     std::this_thread::sleep_for(100ms);
   }
@@ -81,7 +81,12 @@ class EndlessFeeder : public rcl::Node {
       Parameter m;
       m.name = "calib";
       while (!stop_.load()) {
-        pub_->publish(m);
+        try {
+          pub_->publish(m);
+        } catch (const rcl::Error&) {
+          // The bounded reader is full and the write gave up after the 1 s
+          // max_blocking_time cap -- exactly what keeps teardown unblocked.
+        }
         std::this_thread::sleep_for(5ms);
       }
     }).detach();
@@ -120,9 +125,9 @@ class LateThrower : public rcl::Node {
 
 RCLLITE_REGISTER_NODE(LateThrower);
 
-/// The candidate remedy, checked without touching rcllite's teardown: drain
-/// the bounded reader FIRST, and the very same writer close that parks
-/// forever above returns immediately.
+/// The remedy checked without touching rcllite's teardown: drain the bounded
+/// reader FIRST, and the write that would otherwise retry until the
+/// max_blocking_time cap returns as soon as there is room again.
 TEST(TeardownE2E, DrainingTheReaderFirstUnblocksTheWriterClose) {
   auto node_pub = std::make_shared<rcl::Node>("drain_pub");
   auto node_sub = std::make_shared<rcl::Node>("drain_sub");
@@ -135,9 +140,16 @@ TEST(TeardownE2E, DrainingTheReaderFirstUnblocksTheWriterClose) {
   m.name = "frame";
   ASSERT_TRUE(pub->publish(m));  // fills the reader
 
-  // Parks inside dds_write, holding the writer's reader-array lock.
+  // Retries inside dds_write until the reader has room again (or the cap hits,
+  // in which case publish throws -- a clean failure, not a stall).
   std::atomic<bool> written{false};
-  std::thread second([&] { written.store(pub->publish(m)); });
+  std::thread second([&] {
+    try {
+      written.store(pub->publish(m));
+    } catch (const rcl::Error&) {
+      written.store(false);
+    }
+  });
 
   rcl::Executor exec;
   exec.add_node(node_sub);

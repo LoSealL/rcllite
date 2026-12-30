@@ -88,4 +88,21 @@ TEST_F(QosTest, RefuseWhenFullIsReaderOnly) {
       rcl::Error);
 }
 
+// Issue #50: with an unbounded max_blocking_time a delivery rejected by a full
+// reader is retried forever, and the write call holds the writer entity's
+// mutex for that whole time -- so teardown cannot close the writer.  rcllite
+// caps the wait at one second: publish then fails instead of stalling.
+TEST_F(QosTest, ReliabilityMaxBlockingTimeIsCappedAtOneSecond) {
+  auto node = std::make_shared<rcl::Node>("n");
+  auto pub = node->create_publisher<Parameter>("t");
+  const auto* w = mock_dds::writer_qos(mock_dds::last_writer());
+  ASSERT_NE(w, nullptr);
+  EXPECT_EQ(w->max_blocking_time, DDS_MSECS(1000));
+
+  node->create_subscription<Parameter>("t", [](const Parameter&) {});
+  const auto* r = mock_dds::reader_qos(mock_dds::last_reader());
+  ASSERT_NE(r, nullptr);
+  EXPECT_EQ(r->max_blocking_time, DDS_MSECS(1000));
+}
+
 }  // namespace

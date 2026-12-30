@@ -61,6 +61,8 @@ struct QosView {
   dds_reliability_kind_t reliability;
   dds_durability_kind_t durability;
   int32_t max_samples;
+  /// Reliability max_blocking_time as handed to dds_qset_reliability.
+  dds_duration_t max_blocking_time;
 };
 
 const QosView* writer_qos(dds_entity_t writer);

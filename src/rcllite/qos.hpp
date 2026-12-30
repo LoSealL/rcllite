@@ -48,17 +48,17 @@ struct QoS {
   /// once full, so a paired `wait_for()` publisher stalls instead of data
   /// being overwritten.  Continuous streams only: one-shot latches (done,
   /// calibration, model paths) must stay keep-last for late joiners.  Pair
-  /// with `wait_for`, never `wait_forever`, and expect a stalled consumer to
-  /// hold up the whole DDS connection, not just this topic.
+  /// with `wait_for`, never `wait_forever`.
   ///
-  /// A full reader also breaks TEARDOWN, not just flow: CycloneDDS retries a
-  /// rejected delivery while holding the delivering writer's reader-array
-  /// lock, and deleting that writer needs the same lock -- so the deletion of
-  /// a reliable writer in this process cannot complete while one of its
-  /// readers is full, and any destructor chain that closes writers (a
-  /// GraphExecutor unwinding an on_init failure, for one) can park forever.
-  /// Teardown must therefore discard/drain such readers before closing the
-  /// writers that feed them.
+  /// A stalled consumer costs at most one second per write: rcllite caps the
+  /// reliability `max_blocking_time` at 1 s, so a delivery this reader keeps
+  /// rejecting is given up on after that -- `publish` then fails (throws
+  /// `rcl::Error`) and the sample is not written.  The same cap bounds
+  /// TEARDOWN, because the retry happens inside the write call and that call
+  /// holds the writer entity: without a cap, any destructor chain that closes
+  /// writers (a GraphExecutor unwinding an on_init failure, for one) would
+  /// park until the reader drains.  Draining/discarding such readers before
+  /// closing the writers that feed them still keeps teardown prompt.
   QoS& refuse_when_full(size_t n) {
     // KeepAll is what makes the rhc enforce max_samples instead of
     // overwriting (depth only exists for KeepLast).

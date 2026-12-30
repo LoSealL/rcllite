@@ -101,11 +101,14 @@ deadline / lifespan / liveliness 未实现。
 `refuse_when_full(n)` 是 reader 侧的有界盒（keep-all + resource limits）：满了
 就拒收、不 ack，配对的 `wait_for()` publisher 因此停住而不是被覆盖。只用于连续
 流；一次性 latch（done / 标定 / 模型路径）必须保持 keep-last，否则后加入者拿不到
-样本。**满了的 reader 不只拖住连接，还会让同进程 reliable writer 的删除无法完成**
-——CycloneDDS 在重试被拒投递时一直握着该 writer 的 reader-array 锁，而删除这个
-writer 也要同一把锁；于是任何在 teardown 里关 writer 的析构链（例如 GraphExecutor
-因 `on_init` 抛异常而展开）都可能永久卡住。**teardown 必须先丢弃 / 排空这类
-reader，再关喂它的 writer。**
+样本。**满了的 reader 最多让每次写阻塞 1 s**：rcllite 把 reliability 的
+`max_blocking_time` 封顶 1 s，到点就放弃写入——`publish` 抛 `rcl::Error`、样本
+不写入（回调里的延迟写只在写线程打日志）。这个上限同时保住了 teardown：重试发生
+在写调用内部，而写调用握着 writer 实体，没有上限时任何在 teardown 里关 writer 的
+析构链（例如 GraphExecutor 因 `on_init` 抛异常而展开）都会一直等到 reader 被排
+空。**teardown 仍应先丢弃 / 排空这类 reader，再关喂它的 writer**，这样收尾不必
+等那 1 s。（本地投递重试期间不再握着 writer 的 reader-array 锁，见
+`bazel/cyclonedds/local-fastpath-unlock.patch`。）
 
 ## 行为节点类与拓扑执行（graph 模式）
 
@@ -200,8 +203,8 @@ RCLLITE_REGISTER_NODE(NodeB);
 - `on_init`：跑在构造 `GraphExecutor` 的线程上，每节点一次、按拓扑序；早于
   发布线程启动、也早于图被标记 active。抛异常 → **先打一条 `RCLLITE_LOGE`**、
   再放行被 park 的工作线程、取消 executor，构造函数抛 `rcl::Error`（整图展开）。
-  先打日志是因为展开途中可能卡在 DDS teardown（见下面线程模型里的
-  `refuse_when_full` 一条），那时日志是原始错误唯一的痕迹。
+  先打日志是因为展开途中仍可能在 DDS teardown 上等（每个卡住的写最多 1 s，见
+  下面线程模型里的 `refuse_when_full` 一条），日志是原始错误最可靠的痕迹。
 - `on_deinit`：跑在独立线程上（**不是** spin 线程，spin 仍在派发回调，故要与
   在途回调并发对待）；抛异常只打日志，该节点仍算完成、图继续收尾。
 - 两个钩子默认空实现。从不调 `mark_batch_finished()` 的节点永不收尾，它的下游
@@ -245,9 +248,9 @@ RCLLITE_REGISTER_NODE(NodeB);
 - 析构顺序上 writer 先于 reader 消失：`GraphExecutor` 的 `nodes` 向量（裸
   publisher 持有 `dds::Writer`）在 `Executor`（持有节点、节点持有订阅）之前
   析构，所以 **reader 的 `discard()`/删除一定晚于 writer 的 `dds_delete`**。
-  只要有一个 `refuse_when_full` reader 还是满的，同进程 reliable writer 的删除
-  就完不成（见上面 QoS 一节），析构链会永久停住——teardown 必须先自己丢弃 /
-  排空这类 reader。
+  还有 `refuse_when_full` reader 满着时，同进程 reliable writer 的删除要等在途
+  写返回（写调用握着 writer 实体，见上面 QoS 一节）——上限 1 s，析构链不会永久
+  停住；teardown 先自己丢弃 / 排空这类 reader 就连这 1 s 也不用等。
 - 订阅回调：`const T&` 的引用只在回调期间有效，要留存就拷贝，或改用
   `std::shared_ptr<const T>` 回调（留存只加引用计数）。`const T&` 回调的样本
   反序列化进订阅复用的 scratch，手写消息类型的 `deserialize` 必须给每个字段
