@@ -5,10 +5,12 @@
 The example is loaded from the repository with importlib and driven with a
 stub ``pyrcllite`` in ``sys.modules``, so nothing here touches the FFI
 library, DDS or the network: every node, endpoint and publish the demo
-performs is recorded and asserted on.
+performs is recorded and asserted on. The timing tests additionally swap the
+example's ``time`` module for a virtual clock, so no test sleeps in real time.
 """
 
 import importlib.util
+import math
 import sys
 import time
 import types
@@ -21,6 +23,13 @@ import pytest
 # pylint: disable=missing-function-docstring,redefined-outer-name,unused-argument
 
 _EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "pub_sub.py"
+
+_EPS = 1e-9  # float slack when comparing a nap against the --duration window
+# time.sleep() refuses a nap it cannot express with an OverflowError, at a
+# platform dependent ceiling. FakeClock models a strict one (9.2e9 s, under
+# 300 years) as its refusal point, so the example has to survive a platform
+# that refuses long naps whatever the real ceiling is.
+_PLATFORM_MAX_SLEEP = 9.2e9
 
 
 @dataclass
@@ -40,6 +49,33 @@ class FakeQoS:
     def latched(cls) -> "FakeQoS":
         """Transient-local profile used by the latch demo."""
         return cls("latched")
+
+
+class FakeClock:
+    """Stand-in for the example's ``time`` module: an instant, virtual clock.
+
+    ``monotonic()`` starts at zero and only moves when the example sleeps, so
+    the streaming loop is deterministic and no test waits in real time. Every
+    nap is recorded as ``(reading when asked, seconds)``; a nap longer than
+    ``max_sleep`` raises OverflowError, the way ``time.sleep()`` refuses a
+    value it cannot express.
+    """
+
+    def __init__(self, max_sleep: float = math.inf) -> None:
+        self.now = 0.0
+        self.max_sleep = max_sleep
+        self.naps: list[tuple[float, float]] = []
+
+    def monotonic(self) -> float:
+        """Read the virtual clock; only ``sleep`` moves it."""
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        """Record the nap and move the clock instead of waiting."""
+        if seconds > self.max_sleep:
+            raise OverflowError("timestamp out of range for platform time_t")
+        self.naps.append((self.now, seconds))
+        self.now += seconds
 
 
 class Recorder:
@@ -156,6 +192,30 @@ def run_example(load_example):
         return recorder
 
     return run
+
+
+@pytest.fixture
+def run_on_fake_clock(load_example, monkeypatch):
+    """Return a runner: argv in, (Recorder, FakeClock) out, on a virtual clock.
+
+    The example's ``time`` module is swapped for a FakeClock, so ``main()``
+    never waits in real time and every nap the streaming loop asks for is
+    recorded instead of slept.
+    """
+
+    def run(*argv: str, max_sleep: float = math.inf) -> tuple[Recorder, FakeClock]:
+        module, recorder = load_example(*argv)
+        clock = FakeClock(max_sleep=max_sleep)
+        monkeypatch.setattr(module, "time", clock)
+        module.main()
+        return recorder, clock
+
+    return run
+
+
+def _window_naps(clock: FakeClock, duration: float) -> list[tuple[float, float]]:
+    """Naps the example asked for while still inside the --duration window."""
+    return [(at, secs) for at, secs in clock.naps if at < duration]
 
 
 def test_sub_only_creates_no_publisher_and_publishes_nothing(run_example, capsys):
@@ -303,3 +363,63 @@ def test_sub_hertz_rate_is_still_accepted(load_example):
     # (sub-1 Hz) or fractional rate must keep parsing
     module, _ = load_example("--rate", "0.5")
     assert 0.0 < module.parse_args().rate < 1.0
+
+
+@pytest.mark.parametrize(
+    ("rate", "duration"),
+    [
+        ("0.1", "0.5"),  # issue #53: streamed for 10 s instead of 0.5 s
+        ("0.05", "0.3"),  # ... and was still napping at a 5 s timeout
+        ("1e-6", "0.2"),  # one nap of a million seconds
+        ("1e-300", "0.2"),  # time.sleep(1e300) raises OverflowError
+        ("1e-320", "0.2"),  # the period itself overflows to inf
+        ("5", "0.1"),  # a normal rate, but one period is past the window
+    ],
+)
+def test_stream_never_naps_past_the_duration_window(run_on_fake_clock, rate, duration):
+    # issue #53: the loop slept a whole period after the window had closed, so
+    # --rate 0.1 --duration 0.5 took 13.5 s to finish and --rate 1e-300 died
+    # with an OverflowError traceback. A nap has to fit in what --duration
+    # has left, whatever the rate is.
+    window = float(duration)
+    recorder, clock = run_on_fake_clock(
+        "--rate", rate, "--duration", duration, "--topic", "/t"
+    )
+    naps = _window_naps(clock, window)
+    assert naps, "the streaming loop never napped inside the window"
+    over = [(at, secs) for at, secs in naps if at + secs > window + _EPS]
+    assert not over, f"naps that ran past the --duration deadline: {over}"
+    assert recorder.published  # it still streamed before the latch demo
+
+
+@pytest.mark.parametrize(
+    ("rate", "duration", "samples"), [("2", "1.0", 2), ("0.5", "1.0", 1)]
+)
+def test_rate_still_sets_the_publish_period(run_on_fake_clock, rate, duration, samples):
+    # guard against over-fixing: clamping a nap to the window must not stretch
+    # or shrink a period that already fits in it
+    recorder, _ = run_on_fake_clock(
+        "--rate", rate, "--duration", duration, "--topic", "/t"
+    )
+    sent = [data for topic, data in recorder.published if topic == "/t"]
+    assert len(sent) == samples
+
+
+@pytest.mark.parametrize("duration", ["1e300", "inf"])
+def test_unrepresentable_window_ends_the_stream_instead_of_crashing(
+    run_on_fake_clock, capsys, duration
+):
+    # issue #53: with the nap clamped to the window, a window that is itself
+    # out of range for time.sleep() (--duration 1e300 / inf) still reached it.
+    # No rate that passed validation may end the demo in an OverflowError.
+    recorder, _ = run_on_fake_clock(
+        "--rate",
+        "1e-300",
+        "--duration",
+        duration,
+        "--topic",
+        "/t",
+        max_sleep=_PLATFORM_MAX_SLEEP,
+    )
+    assert recorder.published  # it streamed what it could
+    assert "done: published 1," in capsys.readouterr().out

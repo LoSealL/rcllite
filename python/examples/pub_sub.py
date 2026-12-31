@@ -121,7 +121,20 @@ def main() -> None:
                 count += 1
             # --sub-only writes nothing: it just waits out the window while
             # the listener's spinner thread keeps dispatching callbacks.
-            time.sleep(1.0 / args.rate)
+            # Nap no longer than the window has left: a slow rate would
+            # otherwise hold the demo a whole period past --duration (10 s at
+            # 0.1 Hz), and a tiny rate would hand time.sleep() a value it
+            # cannot express (1e300 s at 1e-300 Hz is an OverflowError).
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                time.sleep(min(1.0 / args.rate, remaining))
+            except OverflowError:
+                # --duration is itself out of range for time.sleep() (inf, or
+                # more seconds than the platform can express): the window can
+                # never be waited out, so stop streaming instead of crashing.
+                break
     except KeyboardInterrupt:
         pass
 
