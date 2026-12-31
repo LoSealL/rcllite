@@ -317,6 +317,21 @@ rcllite_msg_library(
 `rcl::QoS` 支持 reliability（reliable/best-effort）、durability
 （volatile/transient-local）、history（keep-last N / keep-all），预设值与
 `rmw_qos_profile_default/sensor_data/parameters/parameter_events/services` 一致。
+`wait_forever()` / `wait_for()` 是 publisher 侧流控：keep-last 窗口满时，写
+阻塞到 reader 确认为止（仅 reliable + keep-last；是本地策略，不是 DDS 线协议
+属性）。`refuse_when_full(n)` 是 reader 侧的另一半：keep-all + resource
+limits，reader 最多持有 n 个样本，其余拒收而不是覆盖。只用于 reader、只用于
+连续流（一次性通知——done、标定、模型路径——必须保持 keep-last，否则后加入者
+拿不到），且总是与 `wait_for()` 配对：消费者停住会把 publisher 的 ack 等待
+拖到 deadline，而且因为链路是 TCP，同一连接上的其他 topic 也会被一起拖住。
+写满的**本地**（同进程）reader 每次写最多只耗约 1 s 的投递重试：rcllite 把
+reliability 的 `max_blocking_time` 固定封顶 1 s（`make_dds_qos`，
+`src/rcllite/dds/entities.cpp`）。这类 reader（例如写满的 `refuse_when_full()`
+盒）拒收样本时，CycloneDDS 在写调用内最多重试投递约 1 s，到点 `dds_writecdr`
+失败——`publish` **抛 `rcl::Error`**、样本不写入（不是返回 false）。这个上限
+不影响 `wait_for()` / `wait_forever()` 的 ack 流控（`dds_wait_for_acks`）：
+那次等待仍按自己的 deadline 走（`wait_forever()` 没有 deadline），超时后
+`publish` 依旧返回 false 且不写入。
 deadline、lifespan、liveliness 未实现。
 
 ## 目录结构

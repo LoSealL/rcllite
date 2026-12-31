@@ -178,7 +178,13 @@ int main()
   node->create_subscription<rcl_interfaces::msg::Parameter>(
     "frames", [](const auto & m) { /* ... */ },
     rcl::QoS().refuse_when_full(4));  // continuous streams only
-  if (!frames->publish(msg)) { /* 30 s without an ack: dropped, keep going */ }
+  // false = the 30 s ack deadline expired, nothing written.  A full *local*
+  // (same-process) reader instead fails the write: delivery is retried for at
+  // most ~1 s (reliability max_blocking_time is pinned at 1 s), then publish
+  // throws rcl::Error and the sample is not written -- catch it.
+  try {
+    if (!frames->publish(msg)) { /* 30 s without an ack: dropped, keep going */ }
+  } catch (const rcl::Error &) { /* local reader still full after ~1 s */ }
 
   node->create_subscription<rcl_interfaces::msg::Parameter>(
     "echo", [](const rcl_interfaces::msg::Parameter & m) { /* ... */ });
@@ -393,9 +399,18 @@ keep-last only; it is a local policy, not a DDS wire property).
 the reader holds at most n samples and rejects the rest instead of overwriting.
 Readers only; continuous streams only (one-shot notifications — done,
 calibration, model paths — must stay keep-last so late joiners still see them),
-and always paired with `wait_for()`: a stalled consumer parks the publisher
-until the deadline, and because the link is TCP it holds up every other topic
-on that connection, not just this one.
+and always paired with `wait_for()`: a stalled consumer parks the publisher's
+ack wait until the deadline, and because the link is TCP it holds up every other
+topic on that connection, not just this one.
+A full **local** (same-process) reader costs at most about a second of delivery
+retry per write: rcllite pins the reliability `max_blocking_time` at 1 s
+(`make_dds_qos`, `src/rcllite/dds/entities.cpp`).  When such a reader — a full
+`refuse_when_full()` box, say — rejects a sample, CycloneDDS retries the delivery
+inside the write for at most about a second; at the cap `dds_writecdr` fails, so
+`publish` **throws `rcl::Error`** and the sample is not written (it does not
+return false).  The cap does not touch the ack-based wait of `wait_for()` /
+`wait_forever()` (`dds_wait_for_acks`), which keeps its own deadline, or none:
+`publish` still returns false, writing nothing, when that wait expires.
 deadline, lifespan and liveliness are not implemented.
 
 ## Directory layout
