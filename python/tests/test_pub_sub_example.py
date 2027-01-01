@@ -358,6 +358,48 @@ def test_non_numeric_rate_error_hides_internal_type_name(load_example, capsys, r
     assert "published: [" not in captured.out
 
 
+@pytest.mark.parametrize("rate", ["1e300", "1e30", "1e18", "1000.001", "1001"])
+def test_unhonorable_finite_rate_is_an_argument_error(
+    load_example, monkeypatch, capsys, rate
+):
+    # issue #58: --rate 1e300 passed validation; 1.0 / 1e300 is ~0, so the nap
+    # did nothing and the demo flooded the topic at write speed (526 samples
+    # in a 0.3 s window). A finite rate the demo cannot honor must be rejected
+    # like inf: a usage error (exit 2) before any node, endpoint or sample.
+    module, recorder = load_example("--rate", rate, "--topic", "/t", "--duration", "0")
+    # --duration 0 keeps a regression that slips past validation from
+    # streaming the whole window at write speed; the virtual clock also makes
+    # the latch demo's final sleep instant.
+    monkeypatch.setattr(module, "time", FakeClock())
+    with pytest.raises(SystemExit) as excinfo:
+        module.main()
+
+    assert excinfo.value.code == 2  # argparse usage error, not a silent run
+    captured = capsys.readouterr()
+    assert "--rate" in captured.err  # the message names the offending flag
+    assert "_positive_rate" not in captured.err  # no internal function name
+    assert "positive rate" in captured.err.lower()  # says what is expected
+    assert "1000" in captured.err  # the honored ceiling is visible
+    assert "1 ms" in captured.err  # ... expressed as the minimum nap
+    assert "Traceback" not in captured.err
+
+    # rejected up front: no node brought up, no endpoint announced, nothing sent
+    assert recorder.nodes == []
+    assert recorder.publishers == []
+    assert recorder.subscriptions == []
+    assert recorder.published == []
+    assert "published: [" not in captured.out
+    assert "done: published" not in captured.out
+
+
+@pytest.mark.parametrize("rate", ["1000", "1000.0", "2.0", "5", "0.5", "1e-6"])
+def test_rate_up_to_the_ceiling_is_still_accepted(load_example, rate):
+    # guard against over-fixing: the ceiling rejects only rates above 1000 Hz;
+    # exactly 1000 Hz (1 ms nap) and ordinary or slow rates keep parsing
+    module, _ = load_example("--rate", rate)
+    assert math.isclose(module.parse_args().rate, float(rate))
+
+
 def test_sub_hertz_rate_is_still_accepted(load_example):
     # guard against over-fixing: only 0 and negatives are invalid, a slow
     # (sub-1 Hz) or fractional rate must keep parsing
