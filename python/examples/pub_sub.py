@@ -3,7 +3,7 @@
 """Typed pub/sub demo: a python talker and listener exchanging std_msgs/String.
 
 Build the FFI library first: bazelisk build //src/ffi:rcllite_ffi
-Run from the repository root: python python/examples/pub_sub.py [seconds]
+Run from the repository root: python python/examples/pub_sub.py [--duration SECONDS]
 
 The default run is self-contained: one process hosts both nodes, streams
 Strings through DDS loopback, then replays the transient-local latch demo
