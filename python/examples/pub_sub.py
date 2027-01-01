@@ -26,6 +26,12 @@ import time
 
 import pyrcllite
 
+# The streaming loop publishes one sample per 1 / rate seconds. A nap shorter
+# than 1 ms cannot be honored in practice: 1.0 / 1e300 collapses to ~0, so the
+# loop degenerates into flooding the topic at write speed (issue #58). Rates
+# above 1000 Hz (nap < 1 ms) are rejected instead.
+_MAX_RATE_HZ = 1000.0
+
 
 def _positive_rate(value: str) -> float:
     """argparse type for --rate: a publish rate in Hz, strictly positive."""
@@ -41,6 +47,13 @@ def _positive_rate(value: str) -> float:
     # time.sleep below into sleep(0) (busy loop), nan would crash it
     if not math.isfinite(rate) or rate <= 0.0:
         raise argparse.ArgumentTypeError(f"must be a positive rate in Hz (got {value})")
+    # a huge but finite rate is just as unhonorable: 1.0 / 1e300 is ~0, so the
+    # nap does nothing. Reject anything whose period would fall under 1 ms.
+    if rate > _MAX_RATE_HZ:
+        raise argparse.ArgumentTypeError(
+            "must be a positive rate in Hz the demo can honor "
+            f"(nap >= 1 ms, at most {_MAX_RATE_HZ:g} Hz; got {value})"
+        )
     return rate
 
 
@@ -75,7 +88,10 @@ def parse_args() -> argparse.Namespace:
         help="seconds to stream before the latch demo",
     )
     parser.add_argument(
-        "--rate", type=_positive_rate, default=2.0, help="publish rate [Hz]"
+        "--rate",
+        type=_positive_rate,
+        default=2.0,
+        help=f"publish rate [Hz] (at most {_MAX_RATE_HZ:g} Hz)",
     )
     parser.add_argument("--topic", default="/py_pubsub", help="ROS topic")
     # "only publish" and "only subscribe" contradict each other: together they
