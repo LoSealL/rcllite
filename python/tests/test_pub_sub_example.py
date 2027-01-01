@@ -365,6 +365,80 @@ def test_sub_hertz_rate_is_still_accepted(load_example):
     assert 0.0 < module.parse_args().rate < 1.0
 
 
+@pytest.mark.parametrize("duration", ["-1", "-0.5", "nan"])
+def test_negative_or_nan_duration_is_an_argument_error(load_example, capsys, duration):
+    # issue #57: --duration -1 and --duration nan were accepted and gave a
+    # silent empty run: only the latch demo ran, "done: published 0" printed
+    # and the process exited 0. Non-negative, finite-or-inf numbers only, and
+    # it must be rejected as a usage error before any node or endpoint exists.
+    module, recorder = load_example(
+        "--duration", duration, "--topic", "/t", "--rate", "5"
+    )
+    with pytest.raises(SystemExit) as excinfo:
+        module.main()
+
+    assert excinfo.value.code == 2  # argparse usage error, not a silent 0
+    captured = capsys.readouterr()
+    assert "--duration" in captured.err  # the message names the offending flag
+    assert "non-negative duration" in captured.err.lower()
+    assert "Traceback" not in captured.err
+
+    # rejected up front: no node brought up, no endpoint announced, nothing sent
+    assert recorder.nodes == []
+    assert recorder.publishers == []
+    assert recorder.subscriptions == []
+    assert recorder.published == []
+    assert "published: [" not in captured.out
+    assert "done: published" not in captured.out
+
+
+@pytest.mark.parametrize("duration", ["abc", "1x", "", "2 s"])
+def test_non_numeric_duration_error_hides_internal_type_name(
+    load_example, capsys, duration
+):
+    # issue #57: like --rate (#45), a non-numeric --duration must name the flag
+    # and say what is expected, without leaking the private type callable.
+    module, recorder = load_example(
+        "--duration", duration, "--topic", "/t", "--rate", "5"
+    )
+    with pytest.raises(SystemExit) as excinfo:
+        module.main()
+
+    assert excinfo.value.code == 2  # argparse usage error, not a crash (1)
+    captured = capsys.readouterr()
+    assert "--duration" in captured.err  # the message names the offending flag
+    assert "_non_negative_duration" not in captured.err  # no internal name
+    assert "non-negative duration" in captured.err.lower()  # says what is expected
+    assert "Traceback" not in captured.err
+
+    # rejected up front: no node brought up, no endpoint announced, nothing sent
+    assert recorder.nodes == []
+    assert recorder.publishers == []
+    assert recorder.subscriptions == []
+    assert recorder.published == []
+    assert "published: [" not in captured.out
+    assert "done: published" not in captured.out
+
+
+def test_zero_duration_is_still_accepted(run_on_fake_clock, capsys):
+    # guard against over-fixing: only negative and nan windows are invalid; a
+    # zero-length streaming window stays usable and the latch demo still runs
+    recorder, _ = run_on_fake_clock("--duration", "0", "--topic", "/t")
+    assert recorder.publishers == [("py_talker", "/t"), ("py_talker", "/t_latched")]
+    assert recorder.published == [("/t_latched", "latched at #0")]
+    assert "done: published 0," in capsys.readouterr().out
+
+
+def test_positive_duration_still_streams(run_on_fake_clock):
+    # guard against over-fixing: a normal --duration keeps streaming samples
+    recorder, clock = run_on_fake_clock(
+        "--duration", "0.5", "--rate", "2", "--topic", "/t"
+    )
+    sent = [data for topic, data in recorder.published if topic == "/t"]
+    assert sent == ["hello from pyrcllite #0"]
+    assert _window_naps(clock, 0.5)
+
+
 @pytest.mark.parametrize(
     ("rate", "duration"),
     [

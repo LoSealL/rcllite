@@ -44,13 +44,33 @@ def _positive_rate(value: str) -> float:
     return rate
 
 
+def _non_negative_duration(value: str) -> float:
+    """argparse type for --duration: seconds to stream, not negative or nan."""
+    try:
+        duration = float(value)
+    except ValueError:
+        # let argparse report what a valid value is instead of leaking this
+        # function's name ("invalid _non_negative_duration value: 'abc'")
+        raise argparse.ArgumentTypeError(
+            f"must be a non-negative duration in seconds (got {value!r})"
+        ) from None
+    # nan fails every comparison and a negative window closes before it opens:
+    # both would silently publish nothing. 0 stays valid, as does inf (stream
+    # until interrupted, with the nap clamped by the streaming loop).
+    if math.isnan(duration) or duration < 0.0:
+        raise argparse.ArgumentTypeError(
+            f"must be a non-negative duration in seconds (got {value})"
+        )
+    return duration
+
+
 def parse_args() -> argparse.Namespace:
     """Collect the demo knobs."""
     doc = __doc__ or "pyrcllite typed pub/sub demo"
     parser = argparse.ArgumentParser(description=doc.splitlines()[0])
     parser.add_argument(
         "--duration",
-        type=float,
+        type=_non_negative_duration,
         default=6.0,
         help="seconds to stream before the latch demo",
     )
